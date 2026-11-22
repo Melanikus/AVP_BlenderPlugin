@@ -128,7 +128,8 @@ class IMPORT_OT_avp_blender_plugin(bpy.types.Operator):
                     "Blank looks beside the level, then in the game data's Tools\\shape_rifs")
     mvp_only: bpy.props.BoolProperty(
         name="Strict Level Import", default=True,
-        description="Validated geometry, textures and optional native lights; skips legacy animation and marker stages")
+        description="Validated geometry, textures, optional native lights and the level's tracks on their objects; skips legacy "
+                    "character animation and marker stages")
     editable_game_objects: bpy.props.BoolProperty(
         name="Editable Game Objects", default=False,
         description="Add selectable generator and prelight markers for AvP parameter editing; these are not live game behaviors")
@@ -268,10 +269,9 @@ class IMPORT_OT_avp_blender_plugin(bpy.types.Operator):
     # === Animation ======================================================
     animate_objects: bpy.props.BoolProperty(
         name="Animate Level Tracks", default=True,
-        description="Import OBJTRAK2 level-track animations (doors, lifts, "
-                    "rotating fans, moving platforms) as NLA strips on "
-                    "dedicated Empty objects. One Empty per track; each "
-                    "section becomes a linear keyframe pair")
+        description="Play each level track (track objects, fans, switches) on its own object at the game's time, keyed at its "
+                    "section boundaries and only where Blender needs more keys to follow the game. With Strict Level Import "
+                    "the tracks export again: unchanged ones exactly as they were. Without it, the old preview on separate Empties")
     animation_fps: bpy.props.IntProperty(
         name="FPS", default=60, min=1, max=120,
         description="Frames per second used when converting AvP animation "
@@ -566,6 +566,14 @@ class IMPORT_OT_avp_blender_plugin(bpy.types.Operator):
                                                       context.scene, self.animate_placed_lights)
                 _report(self, {'INFO'}, f"Imported {counters.lights} native AvP light(s); Blender power is approximate; "
                         "AvP light moves/fields export, without rebaking")
+            if self.animate_objects:
+                # the level's tracks, played 1:1 on their own objects (track_import.py)
+                from .track_import import import_tracks
+                counters.anims, track_words = import_tracks(context.scene, text, cols["__main__"], self.animation_fps)
+                for words in track_words:
+                    _report(self, {'WARNING'} if "not played" in words else {'INFO'}, words)
+                if counters.anims:
+                    _report(self, {'INFO'}, f"Played {counters.anims} level track(s) on their own objects, at the game's time")
             print_summary(self, scan, state, counters, ctx)
             from .import_report import finish as report_not_loaded
             report_not_loaded(self, context, self.filepath, tex_stats.failures)

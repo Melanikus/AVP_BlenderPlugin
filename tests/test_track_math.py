@@ -164,5 +164,47 @@ class Fitter(unittest.TestCase):
         self.assertFollows(track, samples)
 
 
+class BlenderKeys(unittest.TestCase):
+    """The import keys a track on its object: its section boundaries, and only the extra frames Blender's linear keys need to stay on the
+    game's path (an arc from an offset, slerp's steady speed against Blender's four-number lerp)."""
+
+    def blender_play(self, keys, times, places, turns, k):
+        before = max(i for i in keys if times[i] <= times[k])
+        after = min(i for i in keys if times[i] >= times[k])
+        t = 0 if after == before else (times[k] - times[before]) / (times[after] - times[before])
+        place = tuple(places[before][a] + (places[after][a] - places[before][a]) * t for a in range(3))
+        return place, tm.blender_lerp(turns[before], turns[after], t)
+
+    def check(self, track, fps=60):
+        samples = tm.track_samples(track, fps)
+        times = [s[0] for s in samples]
+        places, turns = [s[1] for s in samples], [s[2] for s in samples]
+        boundaries, total = [], 0
+        for section in track.sections:
+            total += section.time
+            boundaries.append(times.index(total) if total in times else None)
+        keys, turns = tm.choose_keys(times, places, turns, required=[b for b in boundaries if b is not None])
+        for b in boundaries:
+            self.assertIn(b, keys)
+        for k in range(len(times)):
+            place, turn = self.blender_play(keys, times, places, turns, k)
+            self.assertLessEqual(math.dist(place, places[k]), tm.TOLERANCE_MM + 1e-6)
+            self.assertLessEqual(angle_between(turn, turns[k]), tm.TOLERANCE_DEGREES + 1e-6)
+        return keys, samples
+
+    def test_a_straight_section_needs_only_its_two_ends(self):
+        section = tm.Section(turn_about((0, 1, 0), 0), turn_about((0, 1, 0), 0), (0, 0, 0), (3000, 0, 0), (0, 0, 0), 2 * 65536)
+        keys, samples = self.check(tm.Track(sections=[section]))
+        self.assertEqual(keys, [0, len(samples) - 1])
+
+    def test_a_turn_about_an_offset_pivot_gets_the_keys_its_arc_needs(self):
+        # a door-like swing: the object 1.5 m from its pivot, 90 degrees in a second; its place runs on an arc, which straight keys
+        # can only follow with more of them
+        section = tm.Section(turn_about((0, 1, 0), 0), turn_about((0, 1, 0), 90), (0, 0, 0), (0, 0, 0), (1500, 0, 0), 65536)
+        keys, samples = self.check(tm.Track(sections=[section]))
+        self.assertGreater(len(keys), 2)
+        self.assertLess(len(keys), len(samples))
+
+
 if __name__ == "__main__":
     unittest.main()

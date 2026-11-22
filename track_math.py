@@ -397,6 +397,51 @@ def fit(samples, smooth=False, flags=0, millimetres=TOLERANCE_MM, degrees=TOLERA
     return track
 
 
+def blender_lerp(a, b, t):
+    """How Blender plays two LINEAR quaternion keys: each of the four numbers in a straight line, then made a unit turn (not a slerp)."""
+    return qnormal(tuple(a[i] + (b[i] - a[i]) * t for i in range(4)))
+
+
+def choose_keys(times, places, turns, required=(), units_per_mm=1.0, millimetres=TOLERANCE_MM, degrees=TOLERANCE_DEGREES):
+    """The frames to key so that Blender's LINEAR keys (places in a straight line, turns as blender_lerp) stay within the tolerance of a
+    motion sampled at every frame. `required` frames are always keyed (a track's own section boundaries, the natural places to edit);
+    between them, the longest stretch that still fits, as fit() does. Places in Blender units, `units_per_mm` of them to a millimetre.
+    Returns the indices to key, and the turns with each sign chosen to agree with the one before (Blender lerps the four numbers, so a
+    sign flip between two keys would go the long way round)."""
+    turns = _continuous([qnormal(turn) for turn in turns])
+    last = len(times) - 1
+    limit = millimetres * units_per_mm
+
+    def fits(i, j):
+        span = times[j] - times[i]
+        for k in range(i + 1, j):
+            t = (times[k] - times[i]) / span
+            place = tuple(places[i][a] + (places[j][a] - places[i][a]) * t for a in range(3))
+            if math.dist(place, places[k]) > limit or angle_degrees(blender_lerp(turns[i], turns[j], t), turns[k]) > degrees:
+                return False
+        return True
+
+    stops = sorted({0, last} | {k for k in required if 0 <= k <= last})
+    keys = [0]
+    for start, stop in zip(stops, stops[1:]):
+        i = start
+        while i < stop:
+            good, step = i + 1, 1
+            while good + step <= stop and fits(i, good + step):
+                good += step
+                step *= 2
+            bad = min(good + step, stop + 1)
+            while bad - good > 1:
+                middle = (good + bad) // 2
+                if fits(i, middle):
+                    good = middle
+                else:
+                    bad = middle
+            keys.append(good)
+            i = good
+    return keys, turns
+
+
 def track_samples(track, fps):
     """(time, place, turn) at every frame of a track played once, for drawing it in Blender and for checking."""
     total = track.total_time()
