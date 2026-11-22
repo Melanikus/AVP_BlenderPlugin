@@ -531,12 +531,15 @@ def _export(scene, text, light_plan=None):
     edited_objects = []
     from .new_geometry import has_additions
     from . import whole_shape
+    from . import track_export
+    # An object whose place or turn is keyed is a track object (track_export.py): its matrix is the track's at this frame, not a move,
+    # so it is judged as unmoved here and its motion is written as its track
     regular_pending = any(
         not has_additions(obj.data, placements[str(offset)])
         and not whole_shape.needs_rebuild(obj, placements[str(offset)])
         and (mesh_signature(obj.data) != placements[str(offset)]["signature"]
              or obj.get("avp_blender_plugin_texture_edits")
-             or ([value for row in obj.matrix_world for value in row] == placements[str(offset)]["matrix"]
+             or ((track_export.moving(obj) or [value for row in obj.matrix_world for value in row] == placements[str(offset)]["matrix"])
                  and coordinate_bytes(obj.data) != baseline_coordinates(
                      placements[str(offset)], len(obj.data.vertices), obj.name)))
         for offset, obj in objects.items())
@@ -593,7 +596,8 @@ def _export(scene, text, light_plan=None):
             light_plan.skipped.append(f"{obj.name}: changed modifiers ignored; base mesh exported")
             light_plan.preserved_state.setdefault(obj, set()).add("modifiers")
         origin_move = None
-        if obj not in light_plan.moved_meshes and [value for row in obj.matrix_world for value in row] != saved["matrix"]:
+        if (obj not in light_plan.moved_meshes and not track_export.moving(obj)
+                and [value for row in obj.matrix_world for value in row] != saved["matrix"]):
             # A moved object is refused. The one move the export keeps is the centre: the origin moved and the mesh moved
             # the opposite way, so nothing changed in the world.
             if not (growing or uv_changed or texture_changed):
@@ -729,7 +733,14 @@ def _export(scene, text, light_plan=None):
     from .raw_rif import replace_payloads
     if set(additions) & set(rebuilt):
         raise ValueError("A module can't take new geometry and be rebuilt whole in one export")
-    payloads = {**additions, **rebuilt}
+    # THE TRACKS (track_export.py): a family of their own, merged here with the others; only two edits on one chunk are refused
+    track_payloads, track_prepend, track_edited = track_export.plan_tracks(scene, original, tree, record, text,
+                                                                           light_plan.skipped, light_plan.warnings)
+    if set(track_payloads) & (set(additions) | set(rebuilt)) or set(track_prepend) & set(prepend):
+        raise ValueError("A track and another edit change the same part of the level; export them one at a time")
+    edited_objects.extend(obj for obj in track_edited if obj not in edited_objects)
+    payloads = {**additions, **rebuilt, **track_payloads}
+    prepend = {**prepend, **track_prepend}
     decoded = replace_payloads(bytes(result), tree, payloads, prepend) if payloads or prepend else bytes(result)
     scan = read_level(decoded, skipped=[])   # the saved bytes' own check is _check_unread_kept, in finish()
     if recentred:
@@ -743,7 +754,8 @@ def _export(scene, text, light_plan=None):
         _check_scaled_bounds(decoded, header, placement.pos, scan.environment_scale)
         log.info("Vertex export changed %s vertex %s at byte %s: %s -> %s; derived normals/bounds updated; no size/offset fields changed", *changes[0])
         return finish(decoded, edited_objects)
-    if uv_writes or texture_writes or additions or rebuilt or prepend or morph_writes or light_plan.changed or record.get("custom_textures"):
+    if (uv_writes or texture_writes or additions or rebuilt or prepend or morph_writes or track_payloads or light_plan.changed
+            or record.get("custom_textures")):
         return finish(decoded, edited_objects)
     # No edits: the file as it came (its compressed copy, checked against the source in _checked_source), or the source
     raw_file = _stored_compressed(record, original)
