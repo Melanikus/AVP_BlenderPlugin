@@ -1,0 +1,168 @@
+"""THE GAME'S TRACK MATH, and the fitter that writes the fewest sections (Frost, 2026-11-22; the owner: "fewest that match").
+
+track_math.py is plain Python (no bpy), so these run anywhere: in Blender through tests/__init__.py's run_all, or python -m unittest.
+What the game does, at avpx 0de2af86 (and in Rebellion's AvP_Classic.exe, the same code; AvP-docs/review/blendavp-tracks-design.md):
+- a section's turn is a SLERP the short way (track.cpp:459-468 negates quat_end when the dot is below 0), at constant angular speed;
+- its pivot moves LINEARLY at constant speed, and the object sits at pivot + turn x offset (track.cpp:355-380);
+- with flag 0x8 and 3 or more sections, the place is a uniform Catmull-Rom through the pivots (offset ignored; track.cpp:597-703) and the
+  turn is squad (track.cpp:705-717, MakeControlQuat);
+- times are 16.16 fixed-point seconds; each section takes at least 65 (chunk_object.cpp), and a track has at most 5825 sections (one 1 MiB
+  pool block of 180-byte sections, mempool.cpp).
+"""
+import math
+import unittest
+
+from avp_blender_plugin import track_math as tm
+
+
+def turn_about(axis, degrees):
+    """A unit quaternion (w, x, y, z) for a turn about an axis."""
+    half = math.radians(degrees) / 2
+    length = math.sqrt(sum(a * a for a in axis))
+    return (math.cos(half),) + tuple(math.sin(half) * a / length for a in axis)
+
+
+def angle_between(q0, q1):
+    d = abs(tm.qdot(tm.qnormal(q0), tm.qnormal(q1)))
+    return math.degrees(2 * math.acos(min(1.0, d)))
+
+
+class GameInterpolation(unittest.TestCase):
+    def test_slerp_takes_the_short_way(self):
+        start = turn_about((0, 1, 0), 0)
+        end = tm.qneg(turn_about((0, 1, 0), 90))   # the same turn, the other sign: the game negates it and goes the short way
+        half = tm.game_slerp(start, end, 0.5)
+        self.assertAlmostEqual(angle_between(half, turn_about((0, 1, 0), 45)), 0, places=6)
+
+    def test_slerp_constant_angular_speed(self):
+        start, end = turn_about((1, 2, 3), 10), turn_about((1, 2, 3), 130)
+        for k in range(11):
+            self.assertAlmostEqual(angle_between(tm.game_slerp(start, end, k / 10), turn_about((1, 2, 3), 10 + 12 * k)), 0, places=5)
+
+    def test_linear_section_place_is_pivot_plus_turned_offset(self):
+        section = tm.Section(quat_start=turn_about((0, 1, 0), 0), quat_end=turn_about((0, 1, 0), 90),
+                             pivot_start=(0, 0, 0), pivot_end=(1000, 0, 0), offset=(500, 0, 0), time=65536)
+        place, turn = tm.section_pose(section, 0.5)
+        expected_turn = turn_about((0, 1, 0), 45)
+        self.assertAlmostEqual(angle_between(turn, expected_turn), 0, places=6)
+        turned = tm.rotate(expected_turn, (500, 0, 0))
+        for got, want in zip(place, (500 + turned[0], turned[1], turned[2])):
+            self.assertAlmostEqual(got, want, places=6)
+
+    def test_catmull_rom_matches_the_games_formula(self):
+        p0, p1, p2, p3 = (0, 0, 0), (1000, 0, 0), (2000, 1000, 0), (3000, 1000, 500)
+        for u in (0, 0.25, 0.5, 0.75, 1):
+            got = tm.catmull_rom(p0, p1, p2, p3, u)
+            for axis in range(3):   # SmoothTrackPosition, track.cpp:686-703, in floats
+                a = -p0[axis] + 3 * p1[axis] - 3 * p2[axis] + p3[axis]
+                b = 2 * p0[axis] - 5 * p1[axis] + 4 * p2[axis] - p3[axis]
+                c = -p0[axis] + p2[axis]
+                self.assertAlmostEqual(got[axis], (a * u ** 3 + b * u ** 2 + c * u) / 2 + p1[axis], places=6)
+
+    def test_squad_passes_through_its_keys(self):
+        keys = [turn_about((0, 0, 1), d) for d in (0, 40, 100, 130)]
+        sections = [tm.Section(quat_start=keys[i], quat_end=keys[i + 1], pivot_start=(i * 1000, 0, 0), pivot_end=((i + 1) * 1000, 0, 0),
+                               offset=(0, 0, 0), time=65536) for i in range(3)]
+        track = tm.Track(sections=sections, flags=tm.FLAG_SMOOTH)
+        for i, key in enumerate(keys):
+            _, turn = tm.track_pose(track, min(i * 65536, 3 * 65536))
+            self.assertAlmostEqual(angle_between(turn, key), 0, places=4, msg=f"key {i}")
+
+    def test_smooth_needs_three_sections(self):
+        two = tm.Track(sections=[tm.Section(turn_about((0, 0, 1), 0), turn_about((0, 0, 1), 0), (0, 0, 0), (1000, 0, 0), (0, 0, 0), 65536),
+                                 tm.Section(turn_about((0, 0, 1), 0), turn_about((0, 0, 1), 0), (1000, 0, 0), (1000, 1000, 0), (0, 0, 0), 65536)],
+                       flags=tm.FLAG_SMOOTH)
+        place, _ = tm.track_pose(two, 32768)   # linear, as the game plays a smooth flag under 3 sections
+        self.assertAlmostEqual(place[0], 500, places=6)
+        self.assertAlmostEqual(place[1], 0, places=6)
+
+
+class FileQuaternions(unittest.TestCase):
+    def test_file_order_and_back(self):
+        q = turn_about((1, -2, 0.5), 77)
+        self.assertEqual(tm.quat_from_file(tm.quat_to_file(q)), q)
+
+    def test_conjugate_math_agrees_for_slerp(self):
+        # the game slerps the CONJUGATE of the file's quaternions (object_setup.cpp:293-300); for slerp that is the same turn, conjugated
+        a, b = turn_about((0, 1, 0), 20), turn_about((1, 0, 0), 70)
+        direct = tm.game_slerp(a, b, 0.3)
+        via_game = tm.qconj(tm.game_slerp(tm.qconj(a), tm.qconj(b), 0.3))
+        self.assertAlmostEqual(angle_between(direct, via_game), 0, places=9)
+
+
+def sampled(pose_of, seconds, fps=60):
+    """(time in 16.16 seconds, place, turn) at every frame of a motion."""
+    frames = int(round(seconds * fps))
+    return [(int(round(k * 65536 / fps)),) + pose_of(k / fps) for k in range(frames + 1)]
+
+
+class Fitter(unittest.TestCase):
+    def assertFollows(self, track, samples, millimetres=1.0, degrees=0.1):
+        for time, place, turn in samples:
+            got_place, got_turn = tm.track_pose(track, time)
+            self.assertLessEqual(math.dist(got_place, place), millimetres + 1e-6, f"place at {time}")
+            self.assertLessEqual(angle_between(got_turn, turn), degrees + 1e-6, f"turn at {time}")
+
+    def test_a_straight_constant_move_is_one_section(self):
+        samples = sampled(lambda s: ((1000 * s, 0, -250 * s), turn_about((0, 1, 0), 0)), 2)
+        track = tm.fit(samples)
+        self.assertEqual(len(track.sections), 1)
+        self.assertFollows(track, samples)
+
+    def test_a_spin_is_split_under_180_degrees_and_exact(self):
+        samples = sampled(lambda s: ((0, 0, 0), turn_about((0, 1, 0), 120 * s)), 3)   # 360 degrees in 3 s, constant speed
+        track = tm.fit(samples)
+        self.assertEqual(len(track.sections), 3)   # 3 x 120 degrees: a steady spin is exact in sections of any size under 180
+        for section in track.sections:
+            self.assertLess(angle_between(section.quat_start, section.quat_end), 180)
+        self.assertFollows(track, samples)
+
+    def test_easing_costs_sections_and_stays_within_tolerance(self):
+        def eased(s):
+            u = s * s * (3 - 2 * s)   # Blender's default ease in and out
+            return ((2000 * u, 0, 0), turn_about((0, 0, 1), 0))
+        samples = sampled(eased, 1)
+        track = tm.fit(samples)
+        self.assertGreater(len(track.sections), 1)
+        self.assertFollows(track, samples)
+
+    def test_times_add_up_exactly_and_respect_the_shortest(self):
+        samples = sampled(lambda s: ((math.sin(s * 7) * 3000, s * 500, 0), turn_about((0, 1, 0), 200 * s)), 2.5)
+        track = tm.fit(samples)
+        self.assertEqual(sum(section.time for section in track.sections), samples[-1][0])
+        self.assertTrue(all(section.time >= tm.SHORTEST_SECTION for section in track.sections))
+        self.assertFollows(track, samples)
+
+    def test_too_many_sections_is_refused(self):
+        samples = sampled(lambda s: ((math.sin(s * 300) * 5000, 0, 0), turn_about((0, 1, 0), 0)), 120, fps=60)
+        with self.assertRaises(ValueError):
+            tm.fit(samples, most_sections=10)
+
+    def test_a_smooth_tracks_own_motion_comes_back_smooth_in_as_few_sections(self):
+        # five sections of the game's own smooth track (a curving path, turning as it goes), played at 60 frames a second, fitted again
+        # with its knots as the hint: the game's spline is recovered, in no more sections than it had
+        places = [(0, 0, 0), (2000, 0, 500), (3000, 1500, 500), (2500, 3000, 0), (500, 3500, -500), (-1000, 2500, 0)]
+        turns = [turn_about((0, 0, 1), d) for d in (0, 30, 75, 120, 160, 200)]
+        source = tm.Track(sections=[tm.Section(turns[i], turns[i + 1], places[i], places[i + 1], (0, 0, 0), 39322) for i in range(5)],
+                          flags=tm.FLAG_SMOOTH)
+        samples = tm.track_samples(source, 60)
+        hint = [min(range(len(samples)), key=lambda k: abs(samples[k][0] - i * 39322)) for i in range(6)]
+        track = tm.fit(samples, smooth=True, hint=hint)
+        self.assertTrue(track.flags & tm.FLAG_SMOOTH)
+        self.assertLessEqual(len(track.sections), 5)
+        self.assertFollows(track, samples)
+
+    def test_smooth_is_dropped_for_linear_when_linear_needs_fewer(self):
+        # a steady circle: the game's smooth spline halves the speed at its first and last knots (track.cpp:610-627), so it would need knots
+        # every frame or two at the ends; linear does it in fewer, so linear is written, and the result says why
+        samples = sampled(lambda s: ((3000 * math.cos(s), 3000 * math.sin(s), 400 * s), turn_about((0, 0, 1), math.degrees(s))), 3)
+        linear = tm.fit(samples)
+        track = tm.fit(samples, smooth=True)
+        self.assertLessEqual(len(track.sections), len(linear.sections))
+        if not track.flags & tm.FLAG_SMOOTH:
+            self.assertIn("smooth", track.note)
+        self.assertFollows(track, samples)
+
+
+if __name__ == "__main__":
+    unittest.main()
