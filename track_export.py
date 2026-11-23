@@ -4,11 +4,15 @@
 I added a keyframe and moved it already exports as a track object)", "fewest that match"; new tracks "wait for a trigger").
 
 - A track as imported (track_import.py) whose keys, loop modifiers and ticks are untouched is written back byte for byte: nothing is done.
-- An edited track: the object's motion is played in Blender frame by frame (scene.frame_set, so constraints and IK count), each frame turned
-  back into the game's place and turn (the inverse of track_import.pose_matrix), and track_math.fit chooses the fewest sections whose play by
-  the GAME's own interpolation stays within 0.5 mm and 0.1 degree of every frame (0.5 mm, so that rounding the pivots to whole game units
-  keeps it within 1 mm). A track that was smooth is fitted smooth, unless linear needs fewer sections (the result says why). The ticks give
-  the flags; the start time is the scene's first frame.
+- An edited track: the object's KEY poses (each key's frame, played in Blender with scene.frame_set so constraints count, and turned back
+  into the game's place and turn, the inverse of track_import.pose_matrix), plus only the frames between keys where Blender's own turn has
+  gone 60 degrees, so a big turn goes Blender's way. The owner's keys are the poses and the game interpolates between them ("only the
+  necessary in and out: game/inteng interpolates"). track_math.fit chooses the fewest sections whose play by the GAME's own interpolation
+  passes within 0.5 mm and 0.1 degree of every one (0.5 mm, so rounding the pivots to whole game units keeps it within 1 mm). A track from the
+  level keeps its own offset from its pivot, so a door's arc stays one section. A track that was smooth is fitted smooth, unless linear
+  needs fewer sections (the result says why). The ticks give the flags, every other bit the source had is kept, and bit 31 is always set
+  (the game's reader would otherwise rewrite the turns as an old track's). The start time is the scene's first frame. Blender's ease
+  between keys is not followed (the game can't ease inside a section): the report says so.
 - A NEW track (an object that moves in Blender and has no track): the game's own kinds that play one get an OBJTRAK2 added; a plain or
   simple placed object becomes a Track object (strategy 72, the editor's own new-strategy bytes: model MakeNewStrategy, 32 bytes, kind at +8)
   with one. Its ticks start off: no Playing at start, no Loop (the owner: wait for a trigger). A module, or an object the game moves its own
@@ -45,8 +49,22 @@ def moving(obj):
     return action is not None and any(fc.data_path in TRANSFORM_PATHS and len(fc.keyframe_points) for fc in iter_fcurves(action))
 
 
-def flags_of(obj):
-    return sum(flag for name, flag, _ in TICKS if obj.get(name, False))
+def flags_of(obj, kept=0):
+    """The flags to write: the object's four ticks, every other bit the source track had (`kept`), and always FLAG_QUAT_SORTED, so the
+    game reads the turns exactly as written (without it its reader rewrites them as an old-form track's)."""
+    ticks = sum(flag for name, flag, _ in TICKS if obj.get(name, False))
+    return ticks | (kept & ~tm.TICK_FLAGS & 0xFFFFFFFF) | tm.FLAG_QUAT_SORTED
+
+
+def eases(obj):
+    """True when a key of the object's motion eases in or out (Blender's default Bezier): the game can't ease inside a section."""
+    return any(kp.interpolation not in ('LINEAR', 'CONSTANT') for fc in iter_fcurves(obj.animation_data.action)
+               if fc.data_path in TRANSFORM_PATHS for kp in fc.keyframe_points[:-1])
+
+
+def _ease_words(obj, track):
+    return ("; Blender eases between its keys, but the game moves at a steady speed from key to key: set the keys Linear "
+            "(Key > Interpolation Mode) to see it in Blender as the game plays it") if eases(obj) else ""
 
 
 def _key_span(obj):
@@ -65,16 +83,39 @@ def game_pose(matrix, head, scale, rest):
     return tuple(place), tm.quat_from_matrix([list(row) for row in turn_matrix])
 
 
+ROTATION_STEP = 60.0   # degrees between kept frames along Blender's own turn, so the game's short-way slerp follows its direction
+
+
 def _samples(scene, obj, head, scale, rest, fps, first, last):
-    frames = [first + k for k in range(int(math.floor(last - first)) + 1)]
-    if frames[-1] < last:
-        frames.append(last)
-    out = []
-    for frame in frames:
+    """The object's KEY poses: the owner's keys are the poses, and the game interpolates between them ("only the necessary in and out:
+    game/inteng interpolates, so something moving in one axis doesn't need multiple keyframes, and if it's rotating it only needs enough
+    frames to not gimbal"). Between two keys, only the frames where Blender's own turn has gone ROTATION_STEP degrees since the last kept
+    one are added, so a turn of any size between keys goes the way Blender shows. A baked motion (a key on every frame) is every frame."""
+    keys = sorted({kp.co[0] for fc in iter_fcurves(obj.animation_data.action) if fc.data_path in TRANSFORM_PATHS
+                   for kp in fc.keyframe_points if first <= kp.co[0] <= last})
+
+    def pose_at(frame):
         whole = int(math.floor(frame))
         scene.frame_set(whole, subframe=frame - whole)
-        place, turn = game_pose(obj.matrix_world.copy(), head, scale, rest)
-        out.append((int(round((frame - first) * tm.FIXED / fps)), place, turn))
+        return game_pose(obj.matrix_world.copy(), head, scale, rest)
+
+    def time_of(frame):
+        return int(round((frame - first) * tm.FIXED / fps))
+
+    out = []
+    for at, following in zip(keys, keys[1:] + [None]):
+        place, turn = pose_at(at)
+        out.append((time_of(at), place, turn))
+        if following is None:
+            break
+        kept = turn
+        frame = math.floor(at) + 1
+        while frame < following:
+            between_place, between_turn = pose_at(frame)
+            if tm.angle_degrees(kept, between_turn) >= ROTATION_STEP:
+                out.append((time_of(frame), between_place, between_turn))
+                kept = between_turn
+            frame += 1
     return out
 
 
@@ -88,18 +129,18 @@ def payload(track):
         parts.append(struct.pack("<4f", *tm.quat_to_file(tm.qnormal(s.quat_start))) + struct.pack("<4f", *tm.quat_to_file(tm.qnormal(s.quat_end)))
                      + struct.pack("<3i", *pivots[0]) + struct.pack("<3i", *pivots[1]) + struct.pack("<3i", *pivots[2])
                      + struct.pack("<2i", s.time, 0))
-    parts.append(struct.pack("<2i", track.flags, track.timer_start))
+    parts.append(struct.pack("<Ii", track.flags & 0xFFFFFFFF, track.timer_start))
     return b"".join(parts)
 
 
-def _fitted(scene, obj, head, scale, rest, flags, smooth, hint_times, frame_zero):
+def _fitted(scene, obj, head, scale, rest, flags, smooth, hint_times, frame_zero, offset=tm.ZERO):
     fps = scene.render.fps / scene.render.fps_base
     first, last = _key_span(obj)
     if last <= first:
         raise ValueError("its keys don't span any time")
     samples = _samples(scene, obj, head, scale, rest, fps, first, last)
     hint = [min(range(len(samples)), key=lambda k: abs(samples[k][0] - t)) for t in hint_times] if hint_times else None
-    track = tm.fit(samples, smooth=smooth, flags=flags, millimetres=WRITE_MM, hint=hint)
+    track = tm.fit(samples, smooth=smooth, flags=flags, millimetres=WRITE_MM, hint=hint, offset=offset)
     track.flags = (flags & ~tm.FLAG_SMOOTH) | (track.flags & tm.FLAG_SMOOTH)
     track.timer_start = max(0, min(track.total_time(), int(round((frame_zero - first) * tm.FIXED / fps))))
     return track
@@ -145,11 +186,13 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                 for section in old.sections:
                     total += section.time
                     hint.append(total)
-                track = _fitted(scene, obj, head, scale, rest, flags_of(obj), bool(obj.get(TICKS[3][0], False)),
-                                hint, saved.get("frame_zero", scene.frame_start))
+                # the level's own offset from the pivot (a door round its hinge), when all its sections agree on one: an arc stays one section
+                offsets = {section.offset for section in old.sections}
+                track = _fitted(scene, obj, head, scale, rest, flags_of(obj, old.flags), bool(obj.get(TICKS[3][0], False)),
+                                hint, saved.get("frame_zero", scene.frame_start), offset=offsets.pop() if len(offsets) == 1 else tm.ZERO)
                 payloads[saved["chunk"]] = payload(track)
                 words = f"{obj.name}: its track written again, {len(track.sections)} section(s) (it had {len(old.sections)})"
-                warnings.append(words + (f"; {track.note}" if track.note else ""))
+                warnings.append(words + (f"; {track.note}" if track.note else "") + _ease_words(obj, track))
                 edited.append(obj)
                 continue
             # a NEW track
@@ -174,9 +217,10 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                     strategy = b"AVPSTRAT" + struct.pack("<i", 12 + len(NEW_TRACK_STRATEGY)) + NEW_TRACK_STRATEGY
                     added = b"OBJPRJDT" + struct.pack("<i", 12 + len(strategy)) + strategy + chunk
                 warnings.append(f"{obj.name}: now a Track object, {len(track.sections)} section(s); it waits for a trigger unless "
-                                "Playing at start is ticked" + (f"; {track.note}" if track.note else ""))
+                                "Playing at start is ticked" + (f"; {track.note}" if track.note else "") + _ease_words(obj, track))
             else:
-                warnings.append(f"{obj.name}: its new track, {len(track.sections)} section(s)" + (f"; {track.note}" if track.note else ""))
+                warnings.append(f"{obj.name}: its new track, {len(track.sections)} section(s)" + (f"; {track.note}" if track.note else "")
+                                + _ease_words(obj, track))
             prepend[node.offset] = added
             edited.append(obj)
     finally:

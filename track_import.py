@@ -79,13 +79,17 @@ def game_track(raw, track_node):
     if level is None or not level.sections or len(level.sections) != level.num_sections:
         raise ValueError("its track can't be read")
     sections = []
+    flags = level.flags & 0xFFFFFFFF
+    # an old-form track: the game's reader turns each turn into today's form first (track_math.FLAG_QUAT_SORTED), and so does this
+    upgrade = (lambda q: tm.upgrade_old_turn(q)) if not flags & tm.FLAG_QUAT_SORTED else (lambda q: q)
     for s in level.sections:
         if s.time_for_section < tm.SHORTEST_SECTION:
             raise ValueError(f"a section takes {s.time_for_section}, under the game's {tm.SHORTEST_SECTION}")
-        sections.append(tm.Section(quat_start=tm.qnormal(tm.quat_from_file(s.quat_start)), quat_end=tm.qnormal(tm.quat_from_file(s.quat_end)),
+        sections.append(tm.Section(quat_start=tm.qnormal(tm.quat_from_file(upgrade(s.quat_start))),
+                                   quat_end=tm.qnormal(tm.quat_from_file(upgrade(s.quat_end))),
                                    pivot_start=tuple(s.pivot_start), pivot_end=tuple(s.pivot_end), offset=tuple(s.object_offset),
                                    time=s.time_for_section))
-    return tm.Track(sections=sections, flags=level.flags, timer_start=level.timer_start)
+    return tm.Track(sections=sections, flags=flags | tm.FLAG_QUAT_SORTED, timer_start=level.timer_start)
 
 
 def placement(raw, head_node):

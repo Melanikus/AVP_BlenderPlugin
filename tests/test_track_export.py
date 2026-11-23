@@ -8,7 +8,7 @@ On stock Genshd1, imported the editable way with its tracks played on their obje
   least 65; nothing else in the level changes but that object's track;
 - a plain placed object keyed to move becomes a Track object (strategy 72) with an OBJTRAK2: no Playing at start, no Loop (a trigger plays it);
 - a keyed module is refused by name, and the level is written as it was.
-Run headlessly with -- <game-data-folder> <proof-folder>, as the other scene proofs (test-blender52.sh, a test profile).
+Run headlessly with -- <game-data-folder> (it writes only into its own new folder, printed as PROOF FOLDER <path>), as the other scene proofs (test-blender52.sh, a test profile).
 """
 import importlib.util
 import json
@@ -22,7 +22,11 @@ import bpy
 
 sys.dont_write_bytecode = True
 args = sys.argv[sys.argv.index("--") + 1:]
-DATA, PROOF = map(Path, args[:2])
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # tests/: the proof folder helper
+from _proof_folder import no_typed_proof_folder, proof_folder
+no_typed_proof_folder(args, "-- <game-data-folder>")
+DATA = Path(args[0])   # the game's data: only read
+PROOF = proof_folder("track-export")   # its own folder, printed: nothing typed is ever written to (tests/_proof_folder.py)
 WORK = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("avp_blender_plugin", WORK / "__init__.py",
                                             submodule_search_locations=[str(WORK)])
@@ -39,7 +43,7 @@ from avp_blender_plugin.raw_rif import read_tree, source_from_text, walk_tree
 from avp_blender_plugin.rif_loader import load_rif_auto
 from avp_blender_plugin.parsers.shapes import parse_objhead1
 from avp_blender_plugin.track_export import game_pose
-from avp_blender_plugin.track_import import PROP, iter_fcurves, placement
+from avp_blender_plugin.track_import import PROP, fingerprint, iter_fcurves, placement
 from avp_blender_plugin.vertex_export import _export, export_bytes
 from mathutils import Matrix
 
@@ -113,19 +117,35 @@ class TrackExport(unittest.TestCase):
         action = obj.animation_data.action
         x = [fc for fc in iter_fcurves(action) if fc.data_path == "location" and fc.array_index == 0][0]
         self.assertGreaterEqual(len(x.keyframe_points), 2)
-        moved = x.keyframe_points[len(x.keyframe_points) // 2] if len(x.keyframe_points) > 2 else x.keyframe_points[-1]
-        was = moved.co[1], moved.handle_left[1], moved.handle_right[1]
-        moved.co[1] += 500 * self.record["scale"]   # half a metre: the import scale is Blender units per game unit (a millimetre)
-        moved.handle_left[1] = moved.handle_right[1] = moved.co[1]
-        x.update()
+        index = len(x.keyframe_points) // 2 if len(x.keyframe_points) > 2 else len(x.keyframe_points) - 1
+        was = x.keyframe_points[index].co[1]
+        x.keyframe_points[index].co[1] += 500 * self.record["scale"]   # half a metre: the import scale is Blender units per millimetre
+        x.update()   # (this reallocates the keys: a key is fetched again by its index after it, never kept)
         old_track = read_track(self.raw, [c for c in self.node_of(obj).children if c.identifier == b"OBJTRAK2"][0])
         try:
             saved, _, words = export_with_words(scene, self.text)
             self.assertTrue(any(obj.name in w and "track written again" in w for w in words), words)
             self.check_followed(scene, obj, action, saved, old_track)
         finally:
-            moved.co[1], moved.handle_left[1], moved.handle_right[1] = was
+            x.keyframe_points[index].co[1] = was
             x.update()
+        self.assertEqual(obj[PROP + "_fingerprint"], fingerprint(obj), "the key restored, the track is untouched again")
+
+    def test_2b_a_tick_on_an_imported_track_keeps_its_sections(self):
+        # Loop ticked on a track from the level: the flags change, so it is written again; its key poses are the game's own, fitted with
+        # its own offset, so it comes back in as many sections as it had (the import's extra preview keys add none)
+        scene = bpy.context.scene
+        obj = [obj for obj in self.meshes if obj.get(PROP) and not json.loads(obj[PROP])["smooth"]][0]
+        old_track = read_track(self.raw, [c for c in self.node_of(obj).children if c.identifier == b"OBJTRAK2"][0])
+        was = obj.get("avp_blender_plugin_track_loop", False)
+        obj["avp_blender_plugin_track_loop"] = not was
+        try:
+            saved, _, words = export_with_words(scene, self.text)
+        finally:
+            obj["avp_blender_plugin_track_loop"] = was
+        track = read_track(saved, [c for c in named_objects(saved)[self.name_of(obj)].children if c.identifier == b"OBJTRAK2"][0])
+        self.assertEqual(len(track.sections), len(old_track.sections), words)
+        self.assertEqual(track.flags & 0xFFFFFFFF, (old_track.flags ^ tm.FLAG_LOOP) & 0xFFFFFFFF)
 
     def check_followed(self, scene, obj, action, saved, old_track):
         written = named_objects(saved)[self.name_of(obj)]
@@ -134,15 +154,25 @@ class TrackExport(unittest.TestCase):
         self.assertTrue(all(s.time >= tm.SHORTEST_SECTION for s in track.sections))
         head = placement(self.raw, [c for c in self.node_of(obj).children if c.identifier == b"OBJHEAD1"][0])
         rest = Matrix([self.record["placements"][str(obj["avp_blender_plugin_object_chunk_offset"])]["matrix"][r * 4:r * 4 + 4] for r in range(4)])
-        frames = [kp.co[0] for fc in iter_fcurves(action) for kp in fc.keyframe_points]
-        first, last = min(frames), max(frames)
+        keys = sorted({kp.co[0] for fc in iter_fcurves(action) for kp in fc.keyframe_points})
+        first, last = keys[0], keys[-1]
+        # AT EVERY KEY the game passes through the key's pose: the fit's 0.5 mm plus rounding the pivots to whole units (at most 0.87 mm)
+        for frame in keys:
+            whole = int(math.floor(frame))
+            scene.frame_set(whole, subframe=frame - whole)
+            place, turn = game_pose(obj.matrix_world.copy(), head, self.record["scale"], rest)
+            got_place, got_turn = tm.track_pose(track, (frame - first) * 65536 / FPS)
+            self.assertLessEqual(math.dist(place, got_place), 0.5 + 0.87 + 1e-3, f"key at frame {frame}")
+            self.assertLessEqual(tm.angle_degrees(turn, got_turn), tm.TOLERANCE_DEGREES + 1e-3, f"key at frame {frame}")
+        # BETWEEN KEYS the game moves as the game moves; these keys are Linear, so Blender shows the same within the import's own keys'
+        # tolerance (1 mm, 0.1 degree) plus the above
         checked = 0
         for frame in range(int(math.ceil(first)), int(math.floor(last)) + 1):
             scene.frame_set(frame)
             place, turn = game_pose(obj.matrix_world.copy(), head, self.record["scale"], rest)
             got_place, got_turn = tm.track_pose(track, (frame - first) * 65536 / FPS)
-            self.assertLessEqual(math.dist(place, got_place), tm.TOLERANCE_MM + 1e-3, f"frame {frame}")
-            self.assertLessEqual(tm.angle_degrees(turn, got_turn), tm.TOLERANCE_DEGREES + 1e-3, f"frame {frame}")
+            self.assertLessEqual(math.dist(place, got_place), tm.TOLERANCE_MM + 0.5 + 0.87 + 1e-3, f"frame {frame}")
+            self.assertLessEqual(tm.angle_degrees(turn, got_turn), 2 * tm.TOLERANCE_DEGREES + 1e-3, f"frame {frame}")
             checked += 1
         self.assertGreater(checked, 10)
         # nothing else changed: every other object is byte for byte the source's
@@ -152,44 +182,79 @@ class TrackExport(unittest.TestCase):
                 old = before[name]
                 self.assertEqual(saved[node.offset:node.offset + node.size], self.raw[old.offset:old.offset + old.size], name)
 
-    def test_3_a_plain_object_keyed_becomes_a_track_object_waiting_for_a_trigger(self):
-        scene = bpy.context.scene
+    def plain_object(self):
         plain = [obj for obj in self.meshes if classify(self.node_of(obj), self.raw) in ("object", "simple", "legacy_simple")
                  and not any(c.identifier == b"MODULEDT" for c in walk_tree(self.node_of(obj)))]
         self.assertTrue(plain, "Genshd1 has plain placed objects")
-        obj = plain[0]
+        return plain[0]
+
+    def key_a_move(self, obj, linear):
+        scene = bpy.context.scene
         start = obj.location.copy()
         obj.keyframe_insert("location", frame=scene.frame_start)
-        obj.location = start + type(start)((2.0 * self.record["scale"] * 1000, 0, 0))
+        obj.location = start + type(start)((2000 * self.record["scale"], 0, 0))   # 2 m: the import scale is Blender units per millimetre
         obj.keyframe_insert("location", frame=scene.frame_start + 60)
+        if linear:
+            for fc in iter_fcurves(obj.animation_data.action):
+                for kp in fc.keyframe_points:
+                    kp.interpolation = 'LINEAR'
+        return start
+
+    def test_3_a_plain_object_keyed_becomes_a_track_object_waiting_for_a_trigger(self):
+        scene = bpy.context.scene
+        obj = self.plain_object()
+        start = self.key_a_move(obj, linear=True)
         try:
             saved, _, words = export_with_words(scene, self.text)
         finally:
             obj.animation_data_clear()
             obj.location = start
         self.assertTrue(any(obj.name in w and "now a Track object" in w for w in words), words)
+        self.assertFalse(any(obj.name in w and "ease" in w for w in words), words)
         written = named_objects(saved)[self.name_of(obj)]
         tracks = [c for c in written.children if c.identifier == b"OBJTRAK2"]
         self.assertEqual(len(tracks), 1)
         track = read_track(saved, tracks[0])
         self.assertEqual(track.flags & (tm.FLAG_LOOP | tm.FLAG_PLAYING_AT_START | tm.FLAG_BACK_AND_FORTH), 0)
-        self.assertEqual(len(track.sections), 1)
+        # bit 31, so the game's reader takes the turns as written (without it, it rewrites them as an old track's: chunk_object.cpp:1045)
+        self.assertTrue(track.flags & 0xFFFFFFFF & tm.FLAG_QUAT_SORTED)
+        self.assertEqual(len(track.sections), 1)   # two LINEAR keys: one section
         self.assertEqual(track.sections[0].time, 65536)
         strategies = [n for n in walk_tree(written) if n.identifier == b"AVPSTRAT"]
         self.assertEqual(struct.unpack_from("<i", saved, strategies[0].offset + 20)[0], 72)
 
+    def test_3b_eased_keys_are_still_one_section_and_the_report_says_so(self):
+        # the owner: the keys are the poses, the game interpolates. Blender's default keys ease; the game can't ease inside a section, so
+        # the two key poses are one section at a steady speed, and the report says Blender eases where the game won't
+        scene = bpy.context.scene
+        obj = self.plain_object()
+        start = self.key_a_move(obj, linear=False)
+        try:
+            saved, _, words = export_with_words(scene, self.text)
+        finally:
+            obj.animation_data_clear()
+            obj.location = start
+        self.assertTrue(any(obj.name in w and "eases" in w and "Linear" in w for w in words), words)
+        track = read_track(saved, [c for c in named_objects(saved)[self.name_of(obj)].children if c.identifier == b"OBJTRAK2"][0])
+        self.assertEqual(len(track.sections), 1)
+
     def test_4_a_keyed_module_is_refused_by_name(self):
         scene = bpy.context.scene
         module = [obj for obj in self.meshes if any(c.identifier == b"MODULEDT" for c in walk_tree(self.node_of(obj)))][0]
+        start = module.location.copy()
         module.keyframe_insert("location", frame=scene.frame_start)
         module.location.x += 1
         module.keyframe_insert("location", frame=scene.frame_start + 30)
         try:
-            _, data, words = export_with_words(scene, self.text)
+            saved, data, words = export_with_words(scene, self.text)
         finally:
             module.animation_data_clear()
+            module.location = start
         self.assertTrue(any(module.name in w and "module can't move" in w for w in words), words)
-        self.assertEqual(data, self.input.read_bytes())
+        before = named_objects(self.raw)
+        changed = [name for name, node in named_objects(saved).items()
+                   if name not in before or saved[node.offset:node.offset + node.size] != self.raw[before[name].offset:before[name].offset + before[name].size]]
+        self.assertEqual(data, self.input.read_bytes(), f"changed objects {changed}; words {words}")
 
 
 try:

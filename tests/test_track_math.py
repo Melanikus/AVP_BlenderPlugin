@@ -138,6 +138,15 @@ class Fitter(unittest.TestCase):
         with self.assertRaises(ValueError):
             tm.fit(samples, most_sections=10)
 
+    def test_an_arc_round_an_offset_pivot_is_one_section_with_that_offset(self):
+        # a door: the object 1.5 m from a pivot that stays still, 90 degrees in a second. The game stores it as ONE section with that
+        # offset; fitted with the same offset it comes back as one, and without it (the object's own origin as the pivot) it can't
+        door = tm.Track(sections=[tm.Section(turn_about((0, 1, 0), 0), turn_about((0, 1, 0), 90), (0, 0, 0), (0, 0, 0), (1500, 0, 0), 65536)])
+        samples = tm.track_samples(door, 60)
+        self.assertEqual(len(tm.fit(samples, offset=(1500, 0, 0)).sections), 1)
+        self.assertGreater(len(tm.fit(samples).sections), 1)
+        self.assertFollows(tm.fit(samples, offset=(1500, 0, 0)), samples)
+
     def test_a_smooth_tracks_own_motion_comes_back_smooth_in_as_few_sections(self):
         # five sections of the game's own smooth track (a curving path, turning as it goes), played at 60 frames a second, fitted again
         # with its knots as the hint: the game's spline is recovered, in no more sections than it had

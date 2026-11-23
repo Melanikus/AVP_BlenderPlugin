@@ -105,7 +105,9 @@ class TrackImport(unittest.TestCase):
                 continue
             track = game_track(self.raw, node)
             record = json.loads(obj["avp_blender_plugin_track"])
-            self.assertEqual((record["flags"], record["timer_start"], record["fps"]), (track.flags, track.timer_start, FPS))
+            # flags as 32-bit numbers: bit 31 (QuatProblemSorted) is set on every stock track and on every track the import reads
+            self.assertEqual((record["flags"] & 0xFFFFFFFF, record["timer_start"], record["fps"]),
+                             ((track.flags | tm.FLAG_QUAT_SORTED) & 0xFFFFFFFF, track.timer_start, FPS))
             shape = self.nodes.get(obj.get("avp_blender_plugin_shape_chunk_offset"))
             points = [child for child in shape.children or () if child.identifier == b"SHPRAWVT"] if shape else []
             if len(points) != 1:

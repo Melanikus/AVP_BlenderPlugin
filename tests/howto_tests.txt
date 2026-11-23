@@ -27,3 +27,4 @@ line is ever written to. When two run at once, give each its own copy of the gam
   blender -b --factory-startup --python-exit-code 1 --python tests/test_track_import.py -- <game data>
   blender -b <a COPY of a .blend an older add-on saved: tests/_make_old_track_fixture.py makes one> -Y --python-exit-code 1 --python tests/test_track_open.py
   blender -b <a COPY of the owner's kens_co_op .blend> -Y --python-exit-code 1 --python tests/test_his_kens_pick.py
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_track_export.py -- <game data>
