@@ -20,6 +20,7 @@ Run headlessly with -- <game data folder> (only read). It writes only its own pr
 """
 
 import importlib.util
+import re
 from pathlib import Path
 import sys
 import unittest
@@ -45,6 +46,7 @@ from avp_blender_plugin.raw_rif import read_tree, walk_tree
 from avp_blender_plugin.textures import material_name
 
 REFERENCE = Path(__file__).resolve().parent / "data" / "hello-1121"
+EXPECTED_NEW = {}   # a chunk the port writes that 11-21's didn't: {path: why}. None so far
 
 
 def shape(node):
@@ -82,6 +84,8 @@ class HelloAsOn1121(unittest.TestCase):
         missing, extra = missing_from(made, reference)
         print(f"     {made_path.name}: {len(missing)} of 11-21's chunks missing, {len(extra)} new: {', '.join(extra) or 'none'}")
         self.assertEqual(missing, [], f"{made_path.name} lacks 11-21's chunks")
+        # a new chunk fails too, unless it's named here with its reason (Vasquez, P5 NIT 2): there are none today
+        self.assertEqual(sorted(set(extra) - set(EXPECTED_NEW)), [], f"{made_path.name} writes chunks 11-21's didn't")
 
     def test_1_hello_has_1121s_chunks(self):
         self.check_tree(self.hello, "hello.rif")
@@ -89,7 +93,18 @@ class HelloAsOn1121(unittest.TestCase):
     def test_2_hello_sp_has_1121s_chunks(self):
         self.check_tree(self.hello_sp, "hello_sp.rif")
 
-    def test_3_both_name_the_three_textures(self):
+    def test_3_both_name_11_21s_three_textures(self):
+        """BMPNAMES names the very textures 11-21's did, in its order: equal but for capitals (the packs spell them in capitals,
+        11-21's unpacked tree lowercased them; Windows doesn't tell them apart)."""
+        def names(raw):
+            node = next(n for n in walk_tree(read_tree(raw)) if n.identifier == b"BMPNAMES")
+            payload = raw[node.offset + 12:node.offset + node.size]
+            return [m.decode("latin-1").lower() for m in re.findall(rb"[\x20-\x7e]+?\.rim", payload, re.I)]
+
+        for path, reference in ((self.hello, "hello.rif"), (self.hello_sp, "hello_sp.rif")):
+            self.assertEqual(names(path.read_bytes()), names((REFERENCE / reference).read_bytes()), path.name)
+
+    def test_3b_both_name_the_picks(self):
         for path in (self.hello, self.hello_sp):
             raw = path.read_bytes()
             for slot, name in self.picks.items():
