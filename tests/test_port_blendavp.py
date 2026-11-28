@@ -178,6 +178,11 @@ class RegisteredProperties(unittest.TestCase):
     def test_passes_when_our_code_registers_it(self):
         self.closure({"placeables.py": {"names": ["draw"], "properties": ["Object"]}}, ours=["rif_door_open"])
 
+    def test_a_reason_must_be_words(self):
+        for blank in ("", "   "):
+            with self.assertRaises(port.PortError):
+                self.closure({"placeables.py": {"names": ["draw"], "properties": ["Object"]}}, left_out={"rif_door_open": blank})
+
     def test_passes_when_left_out_with_a_reason(self):
         self.closure({"placeables.py": {"names": ["draw"], "properties": ["Object"]}},
                      left_out={"rif_door_open": "builder reads it with a default; hello places no door"})

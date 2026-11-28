@@ -225,6 +225,10 @@ def property_closure(texts, extract_specs, copied, outputs, ours, left_out):
     extracted definition that registers it, by a copied file (copied whole, its registrations come too), by our own code
     ("registered_by_us"), or when it's consciously LEFT OUT, with its reason ("left_out": {name: why}: e.g. read only by a getattr
     with a default, for a kind hello doesn't place). Every unsettled read is named at once."""
+    # a gap is settled in words: an empty reason settles nothing (Vasquez, P6 NIT 1)
+    blank = sorted(attr for attr, why in left_out.items() if not isinstance(why, str) or not why.strip())
+    if blank:
+        raise PortError(f"\"left_out\" names {', '.join(blank)} with no reason: say why each can stay unregistered, and what his default gives")
     registered = {}
     for src, text in texts.items():
         if src.endswith(".py"):
