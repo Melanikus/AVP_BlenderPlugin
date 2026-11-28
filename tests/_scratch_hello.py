@@ -13,14 +13,18 @@ from pathlib import Path
 
 import bpy
 
-PICKS = {"floor": "pred_orange_floor_test01", "walls": "pred_star_wall_test01", "ceiling": "medceil"}
+# 11-21's three, by their whole names as its BMPNAMES spells them (Vasquez, P5 NIT 1: "medceil" alone could be any level's)
+PICKS = {"floor": r"mission pack\envrnmts\predship\pred_orange_floor_test01.rim",
+         "walls": r"mission pack\envrnmts\predship\pred_star_wall_test01.rim",
+         "ceiling": r"envrnmts\area52\medceil.rim"}
 
 
-def _pick(names, word):
-    found = [name for name in names if word in name.lower()]
-    if not found:
-        raise AssertionError(f"no game texture named like {word!r} in the packs")
-    return sorted(found, key=len)[0]
+def _pick(names, logical):
+    """The packs' own name for that texture: the one that is `logical` under graphics, whatever its capitals."""
+    found = [name for name in names if name.lower() in (logical, "graphics\\" + logical)]
+    if len(found) != 1:
+        raise AssertionError(f"the packs give {len(found)} textures named {logical!r}")
+    return found[0]
 
 
 def make_hello(data, proof):
@@ -32,7 +36,7 @@ def make_hello(data, proof):
     settings.game_data = str(data)
     assert bpy.ops.avp_blender_plugin.scratch_load_textures() == {'FINISHED'}
     names = [item.name for item in settings.textures]
-    picks = {slot: _pick(names, word) for slot, word in PICKS.items()}
+    picks = {slot: _pick(names, logical) for slot, logical in PICKS.items()}
 
     scene.cursor.location = (0.0, 0.0, 0.0)
     assert bpy.ops.avp_blender_plugin.scratch_place_room(width=10.0, depth=8.0, height=4.0) == {'FINISHED'}
