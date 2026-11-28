@@ -184,8 +184,55 @@ def property_statements(tree, types):
     return found
 
 
-def extract(name, text, spec, ported_modules):
-    """The definitions spec["names"] of his `name`, with the imports they use; the closure checked."""
+def registrations(tree):
+    """Every `bpy.types.<Type>.<name> = ...` in his file, at module level or inside any function: {name: (Type, line, where)}, where
+    is the top-level definition holding it ("module level" outside any)."""
+    found = {}
+    for top in tree.body:
+        where = getattr(top, "name", "module level")
+        for node in ast.walk(top):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+                if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute)
+                        and isinstance(target.value.value, ast.Attribute) and target.value.value.attr == "types"
+                        and isinstance(target.value.value.value, ast.Name) and target.value.value.value.id == "bpy"):
+                    found.setdefault(target.attr, (target.value.attr, node.lineno, where))
+    return found
+
+
+def property_reads(nodes):
+    """The names read off an object in these nodes: `x.name` and `getattr(x, "name", ...)`, with each one's first line."""
+    reads = {}
+    for top in nodes:
+        for node in ast.walk(top):
+            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+                reads.setdefault(node.attr, node.lineno)
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "hasattr")
+                    and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
+                reads.setdefault(node.args[1].value, node.lineno)
+    return reads
+
+
+def property_closure(name, tree, nodes, wanted, props, ours):
+    """Each of his registered properties that extracted code reads must be registered in the port too: by "properties" (his
+    module-level lines), by an extracted function that registers it, or by our own code, listed in "registered_by_us". Frost,
+    2026-11-28: his door and module properties are registered INSIDE a function, so "properties" missed them, and every door would
+    have exported shut and plain."""
+    registered = registrations(tree)
+    ported = {attr for _kind, attr, _node in props}
+    ported |= {attr for attr, (_kind, _line, where) in registered.items() if where in wanted}
+    gaps = []
+    for attr, line in sorted(property_reads(nodes).items()):
+        if attr in registered and attr not in ported and attr not in ours:
+            kind, at, where = registered[attr]
+            gaps.append(f".{attr} (read at :{line}; his {where} registers it on {kind}, :{at})")
+    if gaps:   # every one at once, so they can all be settled in one pass
+        raise PortError(f"{name}: extracted code reads properties the port doesn't register: {'; '.join(gaps)}. For each: extract the "
+                        f"function that registers it, list its Type in \"properties\", or name it in \"registered_by_us\" if our code does")
+
+
+def extract(name, text, spec, ported_modules, ours=()):
+    """The definitions spec["names"] of his `name`, with the imports they use; the closures checked."""
     tree = ast.parse(text, filename=name)
     lines = lines_of(text)
     defined = top_level_names(tree)
@@ -198,6 +245,7 @@ def extract(name, text, spec, ported_modules):
         if any(defined.get(n) is node for n in wanted) and node not in nodes:
             nodes.append(node)
     props = property_statements(tree, spec.get("properties", []))
+    property_closure(name, tree, nodes, wanted, props, set(ours))
     used = set()
     for node in nodes + [p[2] for p in props]:
         used |= used_names(node)
@@ -323,7 +371,7 @@ def make(manifest):
         out[dst] = header(src) + texts[src] if dst.endswith(".py") else texts[src]
     extracted = {}
     for src, spec in manifest.get("extract", {}).items():
-        body = extract(src, texts[src], spec, ported_modules)
+        body = extract(src, texts[src], spec, ported_modules, manifest.get("registered_by_us", []))
         extracted[Path(src).stem] = (src, set(spec.get("names", [])), body)
         out[spec["to"]] = header(src) + rebase_imports(body, spec.get("levels_up", 0), siblings)
     cross_module_closure(extracted)

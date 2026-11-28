@@ -105,6 +105,7 @@
     "rif/chunks/waypoint.py": "scratch/rif/chunks/waypoint.py"
   },
   "extract": {},
+  "registered_by_us": [],
   "rename": {
     "class_prefix": [
       "RIF_",
