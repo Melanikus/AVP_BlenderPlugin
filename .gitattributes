@@ -1,0 +1,7 @@
+# tools/port_blendavp.py compares bytes: his files are pinned by sha256 with LF line ends, its patches carry LF lines, and it writes
+# scratch/ with LF. With Git for Windows' usual core.autocrlf=true, a checkout would rewrite these to CRLF, no patch would apply and the
+# check would always differ (Drake, 2026-11-28). So these keep LF everywhere.
+tools/port_patches/*.patch -text
+tools/port_manifest.json text eol=lf
+scratch/** text eol=lf
+*.rif binary

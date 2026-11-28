@@ -25,9 +25,10 @@ from . import texture_picker as _textures
 from . import uv_texture_picker as _uv_textures
 from . import texture_import as _texture_import
 from . import session_log as _session_log
+from .scratch import ui as _scratch_ui
 
 classes = (_operator.classes + _panels.classes + _lighting.classes + _textures.classes
-           + _uv_textures.classes + _texture_import.classes + (EXPORT_OT_avp_blender_plugin,))
+           + _uv_textures.classes + _texture_import.classes + (EXPORT_OT_avp_blender_plugin,) + _scratch_ui.classes)
 
 
 @bpy.app.handlers.persistent
@@ -37,6 +38,7 @@ def _clear_sources_after_load(*args):
     clear_display_cache()
     _textures.clear_previews()
     _texture_import.clear_root_approvals()
+    _scratch_ui.clear_packs()
     _uv_textures.start()
 
 
@@ -56,6 +58,7 @@ def register():
         name="UV editor follows the selected face's texture", default=True,
         description="Show the active selected face's RIM image without assigning a texture; leave the view unchanged without an active face")
     _uv_textures.start()
+    _scratch_ui.register_extras()
     bpy.types.TOPBAR_MT_file_import.append(_operator.menu_func_import)
     bpy.types.TOPBAR_MT_file_export.append(menu_export)
     bpy.app.handlers.load_post.append(_clear_sources_after_load)
@@ -76,6 +79,7 @@ def unregister():
     bpy.types.TOPBAR_MT_file_import.remove(_operator.menu_func_import)
     bpy.types.TOPBAR_MT_file_export.remove(menu_export)
     bpy.app.handlers.load_post.remove(_clear_sources_after_load)
+    _scratch_ui.unregister_extras()
     for c in reversed(classes):
         bpy.utils.unregister_class(c)
     del bpy.types.Scene.avp_blender_plugin_assign_image_dropdown

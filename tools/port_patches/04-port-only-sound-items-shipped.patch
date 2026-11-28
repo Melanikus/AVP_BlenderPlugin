@@ -1,0 +1,64 @@
+From 324d71f46751ccea6d1562c05fe43630009924af Mon Sep 17 00:00:00 2001
+From: Melanikus <78985790+Melanikus@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:38:23 -0300
+Subject: [PATCH] PORT-ONLY: a sound's list offers the shipped sound table
+ only, never the game's packs
+
+Not for upstream. _sound_items no longer calls game_root / sound_names /
+directory_of: it offers the names of the add-on's shipped table
+(sounds.shipped_list), kept by _kept_items. The narrowing to the level's
+Sound Directory went through sounds.index (every *.ffl under the game folder,
+read whole and uncapped, from the list's draw); that reader is not ported, so
+the narrowing waits for a bounded one (milestone 2).
+tests/test_sound_items_shipped_only.py: 3 of 3 (3 failed on the red commit);
+tests/test_enum_strings_kept.py still 51 of 51.
+
+Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md, the correction of 2026-11-28 (the sound pack reader, left out of the port)
+Upstream-file: placeables.py sha256 510a2fdb0e200e1c08b7af0ba3ed2acbaef513c7858f80bb363b05fdf30b4882 (after patches 01 and 03)
+Reviewed-by: Drake
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ placeables.py | 19 +++++++++++--------
+ 1 file changed, 11 insertions(+), 8 deletions(-)
+
+diff --git a/placeables.py b/placeables.py
+index 21f68d4..aa1c505 100644
+--- a/placeables.py
++++ b/placeables.py
+@@ -2879,21 +2879,24 @@ def _sound_items(_self, context):
+     rather than scanning the game: the scan takes minutes, the table takes
+     milliseconds. The order is the library's own -- the env catalogue first,
+     then most used -- and the counts stay out of the labels.
++
++    PORT-ONLY (Melanikus/AVP_BlenderPlugin, 2026-11-28, the security review of
++    9fce5c4c..e637f19): ONLY the shipped table, never the game's packs. The
++    narrowing to the level's Sound Directory went through `sounds.index`, which
++    reads every *.ffl under the game folder, whole and with no size cap, from
++    this list's draw; that reader is not in the port, so the narrowing waits for
++    a bounded one.
+     """
+     from . import sounds
+ 
+     # First, an explicit empty choice; without one Blender selects the first
+     # sound in the list, which looks like a deliberate choice and is not.
+     entries = [(sounds.NONE_CHOICE, "(none)", "No sound chosen yet")]
+-    root = sounds.game_root(context)
+-    if not root:
+-        return _kept_items(entries + [(sounds.NONE_CHOICE,
+-                       "(set the game directory in preferences)", "")])
+-    names = sounds.sound_names(root, sounds.directory_of(context))
+-    if not names:
++    table = sounds.shipped_list() or []
++    if not table:
+         return _kept_items(entries + [(sounds.NONE_CHOICE,
+-                       "(set Sound Directory for this scene)", "")])
+-    entries.extend((name, name, f"Play {name}") for name in names)
++                       "(no shipped sound table)", "")])
++    entries.extend((name, name, f"Play {name}") for name, _count in table)
+     return _kept_items(entries)
+ 
+ 
+-- 
+2.56.0.windows.4
+

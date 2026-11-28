@@ -1,0 +1,40 @@
+From 191ff858ad71eb1fc0dc5edf5337e363242fbfc5 Mon Sep 17 00:00:00 2001
+From: Melanikus <78985790+Melanikus@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:17:55 -0300
+Subject: [PATCH] virtual_object_id: hashlib.md5(..., usedforsecurity=False),
+ since MD5 is the game's id here, not a protection
+
+Snyk Code reported python/InsecureHash at rif/chunks/trigger.py:52. The MD5 is the
+game's own file format (CalculateID), so it can't change; Python 3.9+'s
+usedforsecurity=False states what it's used for. The ids are unchanged
+(tests/test_virtual_object_id.py: 3 checks, 0 failed).
+
+Finding: Snyk Code python/InsecureHash rif/chunks/trigger.py:52
+Upstream-file: rif/chunks/trigger.py sha256 6e3437cd96115ae614076c3bba7cd904a63c321bebd1ecf62697886e4fabc676
+Reviewed-by: Vasquez
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rif/chunks/trigger.py | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/rif/chunks/trigger.py b/rif/chunks/trigger.py
+index 4b70973..7aad86e 100644
+--- a/rif/chunks/trigger.py
++++ b/rif/chunks/trigger.py
+@@ -49,8 +49,11 @@ def virtual_object_id(name):
+     guess -- and it is why writing a virtual object is possible at all: the id
+     is derived, not supplied.
+     """
++    # MD5 is the game's own id here (its file format), not a protection:
++    # usedforsecurity=False says so (Python 3.9+).
+     digest = bytearray(hashlib.md5(
+-        ("VirtOb" + str(name)).encode("latin-1")).digest())
++        ("VirtOb" + str(name)).encode("latin-1"),
++        usedforsecurity=False).digest())
+     digest[7] = 0
+     return bytes(digest[:8])
+ 
+-- 
+2.56.0.windows.4
+
