@@ -124,7 +124,10 @@ class HelloAsOn1121(unittest.TestCase):
 
         for path, reference in ((self.hello, "hello.rif"), (self.hello_sp, "hello_sp.rif")):
             made, kept = path.read_bytes(), (REFERENCE / reference).read_bytes()
-            for ident in (b"AMBIENCE", b"SHPVTINT"):
+            # and the environment (AVPENVIR) and the Global Generator Data (GLOGENDC): four of his environment properties (sky colour,
+            # stars, jetpack, grappling hook) are read by the writer with a getattr default, so a default that differed from his would
+            # show here (2026-11-28: equal)
+            for ident in (b"AMBIENCE", b"SHPVTINT", b"AVPENVIR", b"GLOGENDC"):
                 self.assertEqual(payloads(made, ident), payloads(kept, ident), f"{path.name}: {ident.decode()} isn't 11-21's")
 
 

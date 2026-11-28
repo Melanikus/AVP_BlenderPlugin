@@ -200,38 +200,58 @@ def registrations(tree):
     return found
 
 
-def property_reads(nodes):
-    """The names read off an object in these nodes: `x.name` and `getattr(x, "name", ...)`, with each one's first line."""
+def property_reads(tree):
+    """The names read off an object in a module: `x.name`, `getattr(x, "name", ...)`, `hasattr(x, "name")`, and a panel's
+    `layout.prop(x, "name")` / `prop_search(x, "name", ...)` (Vasquez, P6 SHOULD: his panels draw the door fields that way), each with
+    its first line."""
     reads = {}
-    for top in nodes:
-        for node in ast.walk(top):
-            if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
-                reads.setdefault(node.attr, node.lineno)
-            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("getattr", "hasattr")
-                    and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str)):
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
+            reads.setdefault(node.attr, node.lineno)
+        elif isinstance(node, ast.Call) and len(node.args) >= 2 and isinstance(node.args[1], ast.Constant) \
+                and isinstance(node.args[1].value, str):
+            func = node.func
+            if (isinstance(func, ast.Name) and func.id in ("getattr", "hasattr")) or \
+                    (isinstance(func, ast.Attribute) and func.attr in ("prop", "prop_search")):
                 reads.setdefault(node.args[1].value, node.lineno)
     return reads
 
 
-def property_closure(name, tree, nodes, wanted, props, ours):
-    """Each of his registered properties that extracted code reads must be registered in the port too: by "properties" (his
-    module-level lines), by an extracted function that registers it, or by our own code, listed in "registered_by_us". Frost,
-    2026-11-28: his door and module properties are registered INSIDE a function, so "properties" missed them, and every door would
-    have exported shut and plain."""
-    registered = registrations(tree)
-    ported = {attr for _kind, attr, _node in props}
-    ported |= {attr for attr, (_kind, _line, where) in registered.items() if where in wanted}
+def property_closure(texts, extract_specs, copied, outputs, ours, left_out):
+    """Each of his registered properties that the port's code reads must be registered by the port too, across EVERY file: his
+    properties can be registered in one file (placeables.py, inside register_placeables) and read in another (rif/builder.py, copied
+    whole; operators.py). Vasquez's MUST on the first, per-file version, 2026-11-28: it couldn't see M2's doors, the case it was made
+    for. A read is settled when the port carries the registration: by "properties" (his module-level lines, per extracted file), by an
+    extracted definition that registers it, by a copied file (copied whole, its registrations come too), by our own code
+    ("registered_by_us"), or when it's consciously LEFT OUT, with its reason ("left_out": {name: why}: e.g. read only by a getattr
+    with a default, for a kind hello doesn't place). Every unsettled read is named at once."""
+    registered = {}
+    for src, text in texts.items():
+        if src.endswith(".py"):
+            for attr, (kind, line, where) in registrations(ast.parse(text, filename=src)).items():
+                registered.setdefault(attr, (kind, src, line, where))
+    ported = set(ours)
+    for src, spec in extract_specs.items():
+        tree = ast.parse(texts[src], filename=src)
+        ported |= {attr for _kind, attr, _node in property_statements(tree, spec.get("properties", []))}
+        wanted = set(spec.get("names", []))
+        ported |= {attr for attr, (_kind, _line, where) in registrations(tree).items() if where in wanted}
+    for src in copied:
+        if src.endswith(".py"):
+            ported |= set(registrations(ast.parse(texts[src], filename=src)))
     gaps = []
-    for attr, line in sorted(property_reads(nodes).items()):
-        if attr in registered and attr not in ported and attr not in ours:
-            kind, at, where = registered[attr]
-            gaps.append(f".{attr} (read at :{line}; his {where} registers it on {kind}, :{at})")
-    if gaps:   # every one at once, so they can all be settled in one pass
-        raise PortError(f"{name}: extracted code reads properties the port doesn't register: {'; '.join(gaps)}. For each: extract the "
-                        f"function that registers it, list its Type in \"properties\", or name it in \"registered_by_us\" if our code does")
+    for dst, (src, text) in sorted(outputs.items()):
+        for attr, line in sorted(property_reads(ast.parse(text, filename=dst)).items()):
+            if attr in registered and attr not in ported and attr not in left_out:
+                kind, file, at, where = registered[attr]
+                gaps.append(f".{attr} (read in {dst}:{line}; registered by his {file}'s {where} on {kind}, :{at})")
+    if gaps:
+        raise PortError(f"the port's code reads properties it doesn't register: {'; '.join(gaps)}. For each: extract the definition that "
+                        f"registers it, list its Type in \"properties\", name it in \"registered_by_us\" if our code registers it, or in "
+                        f"\"left_out\" with the reason it can stay unregistered")
 
 
-def extract(name, text, spec, ported_modules, ours=()):
+def extract(name, text, spec, ported_modules):
     """The definitions spec["names"] of his `name`, with the imports they use; the closures checked."""
     tree = ast.parse(text, filename=name)
     lines = lines_of(text)
@@ -245,7 +265,6 @@ def extract(name, text, spec, ported_modules, ours=()):
         if any(defined.get(n) is node for n in wanted) and node not in nodes:
             nodes.append(node)
     props = property_statements(tree, spec.get("properties", []))
-    property_closure(name, tree, nodes, wanted, props, set(ours))
     used = set()
     for node in nodes + [p[2] for p in props]:
         used |= used_names(node)
@@ -371,10 +390,17 @@ def make(manifest):
         out[dst] = header(src) + texts[src] if dst.endswith(".py") else texts[src]
     extracted = {}
     for src, spec in manifest.get("extract", {}).items():
-        body = extract(src, texts[src], spec, ported_modules, manifest.get("registered_by_us", []))
+        body = extract(src, texts[src], spec, ported_modules)
         extracted[Path(src).stem] = (src, set(spec.get("names", [])), body)
         out[spec["to"]] = header(src) + rebase_imports(body, spec.get("levels_up", 0), siblings)
     cross_module_closure(extracted)
+    # only with a Blender side extracted: without one, nothing of his registers, draws or places what these properties belong to, and
+    # the writer alone is called only by tests (the shipped manifest always extracts one)
+    if manifest.get("extract"):
+        property_closure(texts, manifest.get("extract", {}), list(manifest["copy"]),
+                         {dst: (src, out[dst]) for src, dst in manifest["copy"].items() if dst.endswith(".py")}
+                         | {spec["to"]: (src, out[spec["to"]]) for src, spec in manifest.get("extract", {}).items()},
+                         manifest.get("registered_by_us", []), manifest.get("left_out", {}))
     # the class renames: every class of his defined in what's ported whose name starts with the prefix
     prefix, replacement = manifest["rename"]["class_prefix"]
     classes = {}
