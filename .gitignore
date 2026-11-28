@@ -1,3 +1,6 @@
 ﻿ffl_extractor/__pycache__
 parsers/__pycache__
 tests/__pycache__
+
+# his BlendAvP at the pinned commit, read by tools/port_blendavp.py only (never committed, never run)
+.upstream/
