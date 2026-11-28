@@ -247,6 +247,27 @@
     "rif_light",
     "rif_placeable"
   ],
+  "left_out": {
+    "rif_module_door": "M2: door modules. The writer reads each with a getattr default; hello places no door",
+    "rif_module_door_locked": "M2: door modules (as rif_module_door)",
+    "rif_module_door_proximity": "M2: door modules (as rif_module_door)",
+    "rif_module_door_open": "M2: door modules (as rif_module_door)",
+    "rif_module_door_lift": "M2: door modules (as rif_module_door)",
+    "rif_module_door_horizontal": "M2: door modules (as rif_module_door)",
+    "rif_module_door_open_seconds": "M2: door modules (as rif_module_door)",
+    "rif_module_door_close_seconds": "M2: door modules (as rif_module_door)",
+    "rif_module_airduct": "M2: module kinds; getattr default off; hello's room is a plain module",
+    "rif_module_fog": "M2: module kinds (as rif_module_airduct)",
+    "rif_module_sky": "M2: module kinds (as rif_module_airduct)",
+    "rif_module_stairs": "M2: module kinds (as rif_module_airduct)",
+    "rif_module_links": "M2: links between modules; hello has one room",
+    "rif_video_screen": "M2: video screens; hello has none",
+    "rif_screen_glow": "M2: video screens (as rif_video_screen)",
+    "rif_sky_colour": "the environment's writer reads it with a default; hello's AVPENVIR equals 11-21's bytes (test_scratch_hello_tree test_5)",
+    "rif_stars_in_sky": "the environment (as rif_sky_colour)",
+    "rif_marine_jetpack": "the environment (as rif_sky_colour)",
+    "rif_predator_grappling_hook": "the environment (as rif_sky_colour)"
+  },
   "rename": {
     "class_prefix": [
       "RIF_",
