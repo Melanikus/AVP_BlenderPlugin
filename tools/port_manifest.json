@@ -58,7 +58,7 @@
   ],
   "after_patches": {
     "placeables.py": "e2e8432ae08091a8cded8aea21009d8fab7268c733d6cdabd87aa335c3c18bd1",
-    "rif/chunks/trigger.py": "7b75e0e980299aeb8f322b2e964860acad0a819ab123e937dfea444bb1c1ea26"
+    "rif/chunks/trigger.py": "ad55edd00d38878a5d7e62efd2dea3670fd8748642beac7146aca086dd07f851"
   },
   "copy": {
     "rif/__init__.py": "scratch/rif/__init__.py",

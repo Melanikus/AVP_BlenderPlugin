@@ -1,4 +1,4 @@
-From e649001413785fefd567ee7a1e5d445dd971af0b Mon Sep 17 00:00:00 2001
+From b19a4937419d95888fa17a3f1db40689f89ce25e Mon Sep 17 00:00:00 2001
 From: Melanikus <78985790+Melanikus@users.noreply.github.com>
 Date: Sat, 28 Nov 2026 15:14:13 -0300
 Subject: [PATCH] The two dynamic EnumProperty item lists keep their strings
@@ -18,7 +18,7 @@ The entries are exactly as before. tests/test_enum_strings_kept.py: 34 of 34
 
 Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md MEDIUM 1 and 2
 Upstream-file: placeables.py sha256 51cea2832bb50ea36a2df8464a9a090c5d6d0d4c28c7931673aad2f80a383c1e
-Reviewed-by: (to be named: Drake, P6 rules)
+Reviewed-by: Drake
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---

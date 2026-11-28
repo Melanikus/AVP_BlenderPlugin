@@ -54,9 +54,11 @@ def virtual_object_id(name):
     guess -- and it is why writing a virtual object is possible at all: the id
     is derived, not supplied.
     """
-    # MD5 is the game's own id here (its file format), not a protection: usedforsecurity=False says so (Python 3.9+)
+    # MD5 is the game's own id here (its file format), not a protection:
+    # usedforsecurity=False says so (Python 3.9+).
     digest = bytearray(hashlib.md5(
-        ("VirtOb" + str(name)).encode("latin-1"), usedforsecurity=False).digest())
+        ("VirtOb" + str(name)).encode("latin-1"),
+        usedforsecurity=False).digest())
     digest[7] = 0
     return bytes(digest[:8])
 

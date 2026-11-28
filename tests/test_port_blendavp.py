@@ -22,6 +22,18 @@ port = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(port)
 
 
+class PathGuard(unittest.TestCase):
+    """inside(), the tool's one path guard: every path it reads or writes is the manifest's, held under a fixed folder (P6 SHOULD 2)."""
+
+    def test_refuses_what_is_not_a_plain_relative_path(self):
+        for bad in ("..", "../x.py", "a/../../x.py", "a:b", "C:/x.py", "", "a//b", "./a"):
+            with self.assertRaises(port.PortError, msg=repr(bad)):
+                port.inside(port.SCRATCH.parent, bad)
+
+    def test_takes_a_plain_one_under_its_folder(self):
+        self.assertEqual(port.inside(port.SCRATCH.parent, "scratch/rif/types.py"), port.SCRATCH / "rif" / "types.py")
+
+
 class Lines(unittest.TestCase):
     def test_a_form_feed_is_not_a_line_end(self):
         text = "a\n\x0cb\nc"
@@ -96,6 +108,12 @@ class Extraction(unittest.TestCase):
         self.assertIn("def used():", out)
         self.assertNotIn("def other", out)
 
+    def test_keeps_the_comments_just_above_a_definition(self):
+        text = "x = 1\n\n#: a note on LIMIT\n#: its second line\nLIMIT = 3\n"
+        out = port.extract("his.py", text, {"names": ["LIMIT"]}, [])
+        self.assertIn("#: a note on LIMIT\n#: its second line\nLIMIT = 3", out)
+        self.assertNotIn("x = 1", out)
+
     def test_refuses_a_definition_it_did_not_take(self):
         with self.assertRaises(port.PortError) as raised:
             port.extract("his.py", HIS_FILE, {"names": ["needs_other"]}, ["rif"])
@@ -105,6 +123,15 @@ class Extraction(unittest.TestCase):
         with self.assertRaises(port.PortError) as raised:
             port.extract("his.py", HIS_FILE, {"names": ["imports_his_sounds"]}, ["rif"])
         self.assertIn("sounds", str(raised.exception))
+
+    def test_imports_one_package_deeper_but_not_of_a_sibling(self):
+        # his rif/ is one up (scratch/rif/); placeables, extracted beside this file, is not (Frost found the first version moved both)
+        text = ("from .rif.types import meters_to_rif\n"
+                "def f():\n    from .placeables import KIND\n    from . import sounds\n    return KIND\n")
+        out = port.rebase_imports(text, 1, {"placeables", "sounds"})
+        self.assertIn("from ..rif.types import meters_to_rif", out)
+        self.assertIn("    from .placeables import KIND", out)
+        self.assertIn("    from . import sounds", out)
 
     def test_properties_go_into_register_and_unregister(self):
         out = port.extract("his.py", HIS_FILE, {"names": ["used", "LIMIT"], "properties": ["Object"]}, ["rif"])
