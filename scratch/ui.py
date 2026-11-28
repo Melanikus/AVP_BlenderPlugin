@@ -543,10 +543,21 @@ class AVP_SCRATCH_OT_export(bpy.types.Operator, ExportHelper):
         if data is None:
             return {'CANCELLED'}
         # written beside it first, then put in its place in one step, so a write that fails halfway never leaves half a level where
-        # the old one was (Vasquez's NIT on e9d7baa; ExportHelper's check_existing already asks before a level is replaced)
+        # the old one was (Vasquez's NIT on e9d7baa; ExportHelper's check_existing already asks before a level is replaced). The file
+        # beside it is made new ("x": refused if one is there already), so a .partial this export didn't make (another export's, or
+        # anyone's) is never written over, and only the one this export made is deleted if the write fails (Vasquez's NIT on 4b2e6ff)
         partial = self.filepath + ".partial"
         try:
-            with open(partial, "wb") as handle:
+            handle = open(partial, "xb")
+        except FileExistsError:
+            self.report({'ERROR'}, f"{os.path.basename(partial)} is there already (an export that stopped, or someone's file): "
+                                   "it's left as it is; delete it, or export under another name")
+            return {'CANCELLED'}
+        except OSError as error:
+            self.report({'ERROR'}, f"The level can't be written: {error}")
+            return {'CANCELLED'}
+        try:
+            with handle:
                 handle.write(data)
             os.replace(partial, self.filepath)
         except OSError as error:

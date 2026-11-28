@@ -310,6 +310,15 @@ class NewLevelProof(unittest.TestCase):
         self.assertIn(warning, validate_warnings(), "both kinds of start: the warning")
         for obj in kind(ui.MP_START):
             bpy.data.objects.remove(obj)
+
+        # a "<level>.rif.partial" this export didn't make (another export's, or anyone's file) is never written over nor deleted:
+        # the export refuses in words and leaves it as it is (Vasquez's NIT on 4b2e6ff, red first: on 4d3a17ff it was overwritten)
+        stranger = PROOF / "kept.rif.partial"
+        stranger.write_bytes(b"not ours")
+        self.refused(bpy.ops.avp_blender_plugin.scratch_export, "kept.rif.partial", filepath=str(PROOF / "kept.rif"))
+        self.assertEqual(stranger.read_bytes(), b"not ours", "the file this export didn't make is as it was")
+        self.assertFalse((PROOF / "kept.rif").exists(), "and no level was written")
+        stranger.unlink()
         print(f"HELLO: hello.rif {len(raw)} bytes, hello_sp.rif {len(raw_sp)} bytes, in {PROOF}", flush=True)
 
 
