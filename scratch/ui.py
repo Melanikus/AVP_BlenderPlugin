@@ -308,9 +308,35 @@ class AVP_SCRATCH_OT_global_generator(bpy.types.Operator):
         return {'FINISHED'}
 
 
-# A level's name is its file's name: letters, digits, "_" and "-" only, as the game's own levels are named (Tao 3: anything else is
-# refused, with the reason, before a byte is written)
-LEVEL_NAME = re.compile(r"[A-Za-z0-9_-]{1,60}")
+# A level's name is its file's name, and a custom map's name follows THE GAME'S OWN RULE (avpx 3dc/custom_map_name.h at 0a57a97d,
+# CustomMapName_IsSafe): 1 to 39 letters (kCustomMapNameMost: the game keeps 40 bytes for it), only letters, digits, spaces, "_", "-",
+# "(" and ")", no space first or last, and not a name Windows keeps for a device. A name the game would leave out is refused here, with
+# the reason, before a byte is written (Tao 3; Drake's catch on 6c32a85: 60 letters exported a level the game never loads)
+LEVEL_NAME = re.compile(r"[A-Za-z0-9_()-](?:[A-Za-z0-9 _()-]{0,37}[A-Za-z0-9_()-])?")
+DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])", re.IGNORECASE)
+
+
+def level_name_refusal(name):
+    """Why the game wouldn't take this as a custom map's name, or None."""
+    if not LEVEL_NAME.fullmatch(name):
+        return ("1 to 39 letters, digits, spaces, _, -, ( and ) only, with no space first or last "
+                "(the game's own rule for a custom map's name)")
+    if DEVICE_NAME.fullmatch(name):
+        return "a name Windows keeps for a device"
+    return None
+
+
+def mixed_starts_warning(context):
+    """The words for a level holding a single-player start AND a multiplayer start, or None. By the game's own rule (avpx
+    3dc/level_kind.h, LevelKind_Of) one multiplayer start makes a level a multiplayer one, and the single-player Custom maps page leaves
+    it out without a word (custom_maps.cpp); Dietrich's game half found it on the first hello_sp (11-28: the page listed 0 maps)."""
+    starts = [obj for obj in context.scene.objects if obj.get(_his_placeables.PLACEABLE_PROP) == _his_placeables.KIND_PLAYER_START_SP]
+    multis = [obj for obj in context.scene.objects if obj.get(_his_placeables.PLACEABLE_PROP) == _his_placeables.KIND_PLAYER_START_MP]
+    if starts and multis:
+        # Bishop's words for mappers (11-28)
+        return ("This level has a multiplayer start, so the game treats it as multiplayer only: it won't appear on the single-player "
+                "Custom maps page. Remove the multiplayer starts for a single-player level.")
+    return None
 
 
 def export_level(operator, context, level_name):
@@ -356,6 +382,9 @@ def export_level(operator, context, level_name):
         spawns, skipped_spawns = _his._collect_spawns(context, objs)
         _his._report_spawns(operator, spawns, skipped_spawns)
         _his._report_player_start(operator, player_start, spawns)
+        mixed = mixed_starts_warning(context)
+        if mixed:
+            _his._report(operator, {"WARNING"}, mixed)
         return build_rif_level(
             objs, level_name, texture_paths=tex_paths, texture_sizes=texture_sizes, player_start=player_start,
             hierarchy=hierarchy, visibility=visibility, global_scale=None, ambient=ambient_level, include_litscale=False,
@@ -389,8 +418,9 @@ class AVP_SCRATCH_OT_export(bpy.types.Operator, ExportHelper):
 
     def execute(self, context):
         stem = os.path.splitext(os.path.basename(self.filepath))[0]
-        if not LEVEL_NAME.fullmatch(stem):
-            self.report({'ERROR'}, f"{stem!r} can't be a level's name: letters, digits, _ and - only, 60 at most")
+        why = level_name_refusal(stem)
+        if why:
+            self.report({'ERROR'}, f"{stem!r} can't be a level's name: {why}")
             return {'CANCELLED'}
         data = export_level(self, context, stem)
         if data is None:

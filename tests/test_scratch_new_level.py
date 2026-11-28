@@ -166,10 +166,16 @@ class NewLevelProof(unittest.TestCase):
         self.assertEqual([len(kind(k)) for k in (ui.PLAYER_START, ui.GENERATOR, ui.MP_START)], [1, 1, 3])
         self.assertTrue(all(obj.type == 'EMPTY' for obj in kind(ui.MP_START) + kind(ui.PLAYER_START)))
 
-    def test_5_a_bad_level_name_is_refused(self):
-        self.refused(bpy.ops.avp_blender_plugin.scratch_export, "can't be a level's name",
-                     filepath=str(PROOF / "two words.rif"))
-        self.assertFalse((PROOF / "two words.rif").exists())
+    def test_5_a_name_the_game_would_leave_out_is_refused(self):
+        # the game's own rule for a custom map's name (custom_map_name.h): 39 letters at most, no ".", no space last, no device name
+        for name in ("a" * 40, "dot.name", "space last ", "COM1", "con"):
+            with self.subTest(name=name):
+                self.refused(bpy.ops.avp_blender_plugin.scratch_export, "can't be a level's name", filepath=str(PROOF / f"{name}.rif"))
+                self.assertFalse((PROOF / f"{name}.rif").exists())
+        # and what the rule allows is taken by it: 39 letters, a space inside, brackets
+        for name in ("a" * 39, "two words", "hello (v2)", "hello_sp-1"):
+            with self.subTest(name=name):
+                self.assertIsNone(ui.level_name_refusal(name))
 
     def test_6_game_textures_in_memory(self):
         settings = bpy.context.scene.avp_scratch
@@ -236,6 +242,12 @@ class NewLevelProof(unittest.TestCase):
         scene.collection.objects.link(light)
         if scene.world is None:
             scene.world = bpy.data.worlds.new("World")
+        # the ambient, as on 11-21: the export reads the World's Background node (Color x Strength), not world.color (Drake, 11-28;
+        # Blender's default 0.05 grey gave 13/255 and a dim room)
+        scene.world.use_nodes = True
+        background = next(node for node in scene.world.node_tree.nodes if node.type == 'BACKGROUND')
+        background.inputs["Color"].default_value = (0.3, 0.3, 0.3, 1.0)
+        background.inputs["Strength"].default_value = 1.0
         scene.cursor.location = (0.0, 0.0, 0.5)
         self.assertEqual(bpy.ops.avp_blender_plugin.scratch_global_generator(), {'FINISHED'})
         self.assertEqual(bpy.ops.avp_blender_plugin.scratch_mp_start(), {'FINISHED'})
@@ -260,10 +272,42 @@ class NewLevelProof(unittest.TestCase):
         self.assertIn(b"GLOGENDC", raw, "the Global Generator Data")
         self.assertNotIn(b"AVPSTART", raw, "hello.rif has no single-player start")
 
+        # hello_sp is a SINGLE-PLAYER level: by the game's own rule (level_kind.h) one multiplayer start makes a level multiplayer,
+        # and the single-player Custom maps page then leaves it out (Dietrich's game half, 11-28: the first hello_sp kept hello's
+        # multiplayer start, and the page listed 0 maps). So the multiplayer start goes, and the single-player start comes.
+        for obj in kind(ui.MP_START):
+            bpy.data.objects.remove(obj)
         scene.cursor.location = (1.0, 1.0, 0.5)
         self.assertEqual(bpy.ops.avp_blender_plugin.scratch_player_start(), {'FINISHED'})
         raw_sp, ids_sp = exported("hello_sp")
         self.assertIn(b"AVPSTART", raw_sp, "the single-player start")
+        self.assertNotIn(b"AVPGENER", raw_sp, "hello_sp holds no multiplayer start (nor any other generator)")
+        self.assertIn(b"GLOGENDC", raw_sp, "the Global Generator Data")
+
+        # both kinds of start in one level: Validate warns, in plain words, that the game will take it for a multiplayer level
+        # (Bishop's order 11-28, red first: on 6c32a85 Validate said nothing of it)
+        def validate_warnings():
+            said = []
+            real = ui._his._report
+
+            def recording(operator, levels, message):
+                said.append((set(levels), message))
+                return real(operator, levels, message)
+
+            ui._his._report = recording
+            try:
+                self.assertEqual(bpy.ops.avp_blender_plugin.scratch_validate(), {'FINISHED'})
+            finally:
+                ui._his._report = real
+            return [message for levels, message in said if "WARNING" in levels]
+
+        warning = ("This level has a multiplayer start, so the game treats it as multiplayer only: it won't appear on the "
+                   "single-player Custom maps page. Remove the multiplayer starts for a single-player level.")
+        self.assertNotIn(warning, validate_warnings(), "hello_sp alone: no warning")
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_mp_start(), {'FINISHED'})
+        self.assertIn(warning, validate_warnings(), "both kinds of start: the warning")
+        for obj in kind(ui.MP_START):
+            bpy.data.objects.remove(obj)
         print(f"HELLO: hello.rif {len(raw)} bytes, hello_sp.rif {len(raw_sp)} bytes, in {PROOF}", flush=True)
 
 
