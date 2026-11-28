@@ -139,6 +139,9 @@ class MemoryTextures:
     def __init__(self, root):
         self.root = os.path.abspath(root)
         self.entries = {}
+        # Each key's name as its pack spells it (its letters' case kept), for the new-level picker (scratch/ui.py): a level
+        # names a texture the way the game's own levels do
+        self.names = {}
         self.images = {}
         self.memory = 0
         fastfile = os.path.join(self.root, "fastfile")
@@ -181,6 +184,7 @@ class MemoryTextures:
                 if len(self.entries) >= MAX_ENTRIES:
                     raise ValueError("Total FFL texture entry count exceeds bound")
                 self.entries.setdefault(key, (path, 20 + directory + offset, length))
+                self.names.setdefault(key, name)
 
     def resolve(self, name, raw_name, stats):
         key = game_path(raw_name or name)
