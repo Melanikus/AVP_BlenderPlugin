@@ -1,0 +1,114 @@
+From e649001413785fefd567ee7a1e5d445dd971af0b Mon Sep 17 00:00:00 2001
+From: Melanikus <78985790+Melanikus@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:14:13 -0300
+Subject: [PATCH] The two dynamic EnumProperty item lists keep their strings
+ alive: each list built once and handed back every time
+
+Blender's own bpy.props.EnumProperty documentation: with items given as a
+function, "Python must keep a reference to the strings returned by the
+function or Blender will misbehave or even crash".
+- _pickup_variant_items: each category's list is built at first use, kept in
+  _PICKUP_VARIANT_ITEMS (only PICKUP_VARIANTS' own categories are keys), and
+  the one-variant list is a constant, _NO_VARIANT_ITEMS.
+- _accoutrement_items: the two lists, military and civilian, are built once
+  at import (_ACCOUTREMENT_ITEMS, by _accoutrement_list); an android takes the
+  civilian list, as before.
+The entries are exactly as before. tests/test_enum_strings_kept.py: 34 of 34
+(17 failed on the red commit).
+
+Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md MEDIUM 1 and 2
+Upstream-file: placeables.py sha256 51cea2832bb50ea36a2df8464a9a090c5d6d0d4c28c7931673aad2f80a383c1e
+Reviewed-by: (to be named: Drake, P6 rules)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ placeables.py | 52 +++++++++++++++++++++++++++++++++++++++------------
+ 1 file changed, 40 insertions(+), 12 deletions(-)
+
+diff --git a/placeables.py b/placeables.py
+index f70ba36..42a7455 100644
+--- a/placeables.py
++++ b/placeables.py
+@@ -374,16 +374,31 @@ def _apply_particle_defaults(settings, _context):
+     settings.particle_speed = chosen["speed"]
+ 
+ 
++#: Each Variant list, built once and kept for the add-on's life. Blender's own
++#: EnumProperty documentation says that with `items` given as a function,
++#: "Python must keep a reference to the strings returned by the function or
++#: Blender will misbehave or even crash", so the callback hands back these very
++#: lists, never new ones. Filled at first use, because `PICKUP_VARIANTS` is
++#: defined further down; only its own categories are ever keys.
++_NO_VARIANT_ITEMS = [("0", "- none -", "This category has one variant")]
++_PICKUP_VARIANT_ITEMS = {}
++
++
+ def _pickup_variant_items(self, context):
+     """Return the variant list for whichever pickup category this is.
+ 
+     Blender calls this on every draw, so the list follows the category without
+-    anything having to be reset by hand.
++    anything having to be reset by hand. The list is the same object at every
++    call (see `_PICKUP_VARIANT_ITEMS`).
+     """
+     variants = PICKUP_VARIANTS.get(self.pickup_type)
+     if not variants:
+-        return [("0", "- none -", "This category has one variant")]
+-    return [(str(number), label, "") for number, label in variants]
++        return _NO_VARIANT_ITEMS
++    items = _PICKUP_VARIANT_ITEMS.get(self.pickup_type)
++    if items is None:
++        items = [(str(number), label, "") for number, label in variants]
++        _PICKUP_VARIANT_ITEMS[self.pickup_type] = items
++    return items
+ 
+ 
+ #: The weapon codes each of the three type 7 entries may use, split the way
+@@ -3371,22 +3386,35 @@ CIVILIAN_ACCOUTREMENTS = (
+ )
+ 
+ 
++def _accoutrement_list(named):
++    """Return one Accoutrement list: Random, No change, then the named sets."""
++    return (("0", "Random",
++             "The game picks one of the named sets (Projload.cpp:1687)"),
++            ("1", "No change",
++             "An index the file does not define leaves the model as loaded"),
++            ) + tuple((value, label, f"HSETCOLL {value}, '{label}'")
++                      for value, label in named)
++
++
++#: The two Accoutrement lists, built once and kept for the add-on's life, for
++#: the same reason as `_PICKUP_VARIANT_ITEMS`: Blender must be handed strings
++#: that Python keeps, or it may misbehave or crash.
++_ACCOUTREMENT_ITEMS = {
++    "marine": _accoutrement_list(MILITARY_ACCOUTREMENTS),
++    "civilian": _accoutrement_list(CIVILIAN_ACCOUTREMENTS),
++}
++
++
+ def _accoutrement_items(settings):
+     """Return the accoutrement list that fits the model this entry will load.
+ 
+     The two marine models keep separate sets of `HSETCOLL` chunks, so an index
+     means a different face depending on which one is loaded. Offering the wrong
+-    list would let an author pick 16 on a military marine and get nothing.
++    list would let an author pick 16 on a military marine and get nothing. The
++    list is the same object at every call (see `_ACCOUTREMENT_ITEMS`).
+     """
+     group = getattr(settings, "marine_group", "marine")
+-    named = (MILITARY_ACCOUTREMENTS if group == "marine"
+-             else CIVILIAN_ACCOUTREMENTS)
+-    return (("0", "Random",
+-             "The game picks one of the named sets (Projload.cpp:1687)"),
+-            ("1", "No change",
+-             "An index the file does not define leaves the model as loaded"),
+-            ) + tuple((value, label, f"HSETCOLL {value}, '{label}'")
+-                      for value, label in named)
++    return _ACCOUTREMENT_ITEMS["marine" if group == "marine" else "civilian"]
+ 
+ 
+ def _npc_type_items(settings):
+-- 
+2.56.0.windows.4
+
