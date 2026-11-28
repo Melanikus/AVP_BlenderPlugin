@@ -13,6 +13,9 @@ WHAT IT DOES, in order, from tools/port_manifest.json:
      2026-11-28), and refuses any whose sha256 isn't the one pinned. Nothing in .upstream/ is ever run: it's only read as text.
   2. Applies the patches in "patches", in order, each a `git format-patch` file against his files as pinned (before any renaming). Exact
      context only: a hunk that doesn't match stops the run. Each patch is a reviewed fix (its commit says the finding and the reviewer).
+     Each applies to the file as the patches BEFORE it in the list left it, so a second patch on one file must be cut from a commit on
+     top of the first one's; one cut against the pinned file alone stops the run, since its context can't match (Vasquez, P6 NIT 1).
+     "after_patches" pins each patched file's sha256, so the result is checked too.
   3. "copy": whole files, to their place under scratch/ (his rif/ writer to scratch/rif/; its own relative imports stay as they are).
   4. "extract": from a big file, only the top-level definitions named (functions, classes, constants), each word for word, in his order,
      with the imports they use. A CLOSURE CHECK stops the run when an extracted definition uses a top-level name of his file that isn't
@@ -20,7 +23,9 @@ WHAT IT DOES, in order, from tools/port_manifest.json:
      statements into a register_properties() / unregister_properties() pair, so they're added when the add-on is turned on and taken
      away when it's turned off (his file adds them at import and never takes them away).
   5. "rename": the names Blender registers, so his add-on and ours never collide: classes (RIF_ -> AVP_SCRATCH_) and operator idnames
-     (export_scene.rif, object.rif_*). Only Python NAME and STRING tokens are touched (tokenize), never comments or other text.
+     (export_scene.rif, object.rif_*). Only Python NAME and STRING tokens are touched (tokenize), never comments or other text. An
+     f-string isn't a STRING token on Python 3.12 and later, so an idname built inside one isn't renamed (Vasquez, P6 NIT 3): the test
+     that nothing registered keeps one of his idnames checks what Blender is actually given.
   6. Writes each result with a header naming his file, the commit, its sha256 and the patches, or, by default, only CHECKS that
      scratch/ already holds exactly that (exit 1 and the files that differ).
 
@@ -151,8 +156,13 @@ def top_level_names(tree):
     return names
 
 
-def source_of(lines, node):
+def source_of(lines, node, comments=False):
+    """The node's own lines (its decorators too), and with `comments` the run of comment lines just above it, up to a blank line: his
+    notes on a definition belong with it (Vasquez, P6 SHOULD 1: patch 01's "#:" block explaining _PICKUP_VARIANT_ITEMS was dropped)."""
     first = min([node.lineno] + [d.lineno for d in getattr(node, "decorator_list", [])])
+    if comments:
+        while first > 1 and lines[first - 2].lstrip().startswith("#"):
+            first -= 1
     return "".join(lines[first - 1:node.end_lineno])
 
 
@@ -208,7 +218,7 @@ def extract(name, text, spec, ported_modules):
                and any((a.asname or a.name).split(".")[0] in used for a in node.names)]
     out = ["".join(source_of(lines, node) for node in imports), "\n\n"]
     for node in nodes:
-        out += [source_of(lines, node), "\n\n"]
+        out += [source_of(lines, node, comments=True), "\n\n"]
     if props:
         out.append("def register_properties():\n    \"\"\"His bpy.types properties, added when the add-on is turned on (his file added them"
                    " at import).\"\"\"\n")
@@ -220,11 +230,20 @@ def extract(name, text, spec, ported_modules):
     return "".join(out).rstrip() + "\n"
 
 
-def rebase_imports(text, levels_up):
-    """Relative imports one package deeper: `from .rif` -> `from ..rif` (an extracted file lives in scratch/blender/)."""
+def rebase_imports(text, levels_up, siblings):
+    """Relative imports made right for an extracted file one package deeper (scratch/blender/): `from .rif...` -> `from ..rif...`,
+    since his rif/ is scratch/rif/, one up. But a module extracted BESIDE it (`siblings`, e.g. placeables, sounds) stays `from .x`: it's
+    in scratch/blender/ too (Frost, 2026-11-28: the first version rebased those as well, to a scratch.placeables that doesn't exist).
+    `from . import x` is left as it is."""
     if not levels_up:
         return text
-    return re.sub(r"^(\s*from )\.(?=[A-Za-z_])", lambda m: m.group(1) + "." * (1 + levels_up), text, flags=re.M)
+
+    def one(match):
+        if match.group(2) in siblings:
+            return match.group(0)
+        return match.group(1) + "." * (1 + levels_up) + match.group(2)
+
+    return re.sub(r"^(\s*from )\.([A-Za-z_]\w*)", one, text, flags=re.M)
 
 
 # ---- 5. renaming: NAME and STRING tokens only -------------------------------------------------------------------------------------
@@ -284,8 +303,12 @@ def make(manifest):
         if sha256(texts[name].encode("utf-8")) != digest:
             raise PortError(f"{name} after its patches isn't the one pinned in after_patches")
 
-    ported_modules = sorted({Path(src).with_suffix("").as_posix().replace("/", ".") for src in manifest["copy"]}
-                            | {Path(src).with_suffix("").as_posix().replace("/", ".") for src in manifest.get("extract", {})})
+    def module_of(src):   # "rif/chunks/trigger.py" -> "rif.chunks.trigger"; "rif/__init__.py" -> "rif" (Vasquez, P6 NIT 2)
+        module = Path(src).with_suffix("").as_posix().replace("/", ".")
+        return module[:-len(".__init__")] if module.endswith(".__init__") else module
+
+    ported_modules = sorted({module_of(src) for src in manifest["copy"]} | {module_of(src) for src in manifest.get("extract", {})})
+    siblings = {Path(other).stem for other in manifest.get("extract", {})}
     out = {}
 
     def header(name):
@@ -299,7 +322,7 @@ def make(manifest):
         out[dst] = header(src) + texts[src]
     for src, spec in manifest.get("extract", {}).items():
         body = extract(src, texts[src], spec, ported_modules)
-        out[spec["to"]] = header(src) + rebase_imports(body, spec.get("levels_up", 0))
+        out[spec["to"]] = header(src) + rebase_imports(body, spec.get("levels_up", 0), siblings)
     # the class renames: every class of his defined in what's ported whose name starts with the prefix
     prefix, replacement = manifest["rename"]["class_prefix"]
     classes = {}
