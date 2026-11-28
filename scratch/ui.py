@@ -45,6 +45,7 @@ STEAM_AVP = r"C:\Program Files (x86)\Steam\steamapps\common\Aliens versus Predat
 KIND = "avp_scratch_kind"
 ROOM, PLAYER_START, MP_START, GENERATOR = "ROOM", "PLAYER_START", "MP_START", "GLOBAL_GENERATOR"
 CORRIDOR, DOOR, DOOR_LEAF = "CORRIDOR", "DOOR", "DOOR_LEAF"   # milestone 2 (M2-2, M2-3)
+ALIEN_GENERATOR = "ALIEN_GENERATOR"                            # milestone 2 (M2-6 (a))
 
 # The material slots, in slot order: a room's and a corridor's three (scratch/geometry.py FLOOR, WALL, CEILING), a door's one
 SLOTS = (("FLOOR", "Floor"), ("WALLS", "Walls"), ("CEILING", "Ceiling"))
@@ -85,7 +86,10 @@ def _is_environment_texture(key):
 
 # Our kinds -> his placeable kinds (placeables.py KIND_*), for the objects that are his placeables
 _HIS_KIND = {PLAYER_START: _his_placeables.KIND_PLAYER_START_SP, MP_START: _his_placeables.KIND_PLAYER_START_MP,
-             GENERATOR: _his_placeables.KIND_GLOBAL_GENERATOR}
+             GENERATOR: _his_placeables.KIND_GLOBAL_GENERATOR,
+             # his "NPC Generator" (placeables.py "gen_weighted"): a type-0 generator; with its weights left at zero (his defaults) the
+             # game makes the level's default creature, aliens by the Global Generator Data (object_setup.cpp:3262-3335 at 0a57a97d)
+             ALIEN_GENERATOR: _his_placeables.KIND_WEIGHTED}
 
 
 def _his_schema(obj, kind):
@@ -394,6 +398,19 @@ class AVP_SCRATCH_OT_mp_start(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class AVP_SCRATCH_OT_alien_generator(bpy.types.Operator):
+    """Add an alien generator: aliens come from here, at the Global Generator Data's rate, while no player can see this room (a
+    level may have many). It is his "NPC Generator" with no weights, so it makes the level's default creature, aliens; not his "Alien
+    Drone", which is one alien placed when the level loads"""
+    bl_idname = "avp_blender_plugin.scratch_alien_generator"
+    bl_label = "Alien Generator"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    def execute(self, context):
+        _new_marker(context, "Alien Generator", ALIEN_GENERATOR, 'SPHERE')
+        return {'FINISHED'}
+
+
 class AVP_SCRATCH_OT_global_generator(bpy.types.Operator):
     """Add the level's Global Generator Data: how its aliens come (one a level)"""
     bl_idname = "avp_blender_plugin.scratch_global_generator"
@@ -548,7 +565,7 @@ class AVP_SCRATCH_OT_export(bpy.types.Operator, ExportHelper):
 # --------------------------------------------------------------------------------------------------------------------------------
 
 PLACE = (AVP_SCRATCH_OT_place_room, AVP_SCRATCH_OT_place_corridor, AVP_SCRATCH_OT_place_door, AVP_SCRATCH_OT_player_start,
-         AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator)
+         AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator, AVP_SCRATCH_OT_alien_generator)
 
 
 class AVP_SCRATCH_PT_new_level(bpy.types.Panel):
@@ -613,6 +630,7 @@ def _add_menu(self, context):
 
 classes = (AVP_SCRATCH_TextureName, AVP_SCRATCH_LevelSettings, AVP_SCRATCH_OT_load_textures, AVP_SCRATCH_OT_place_room,
            AVP_SCRATCH_OT_place_corridor, AVP_SCRATCH_OT_place_door, AVP_SCRATCH_OT_set_texture, AVP_SCRATCH_OT_player_start, AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator,
+           AVP_SCRATCH_OT_alien_generator,
            AVP_SCRATCH_OT_validate, AVP_SCRATCH_OT_export, AVP_SCRATCH_PT_new_level, AVP_SCRATCH_MT_add)
 
 

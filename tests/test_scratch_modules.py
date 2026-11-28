@@ -136,6 +136,38 @@ class ModulesProof(unittest.TestCase):
                     self.assertFalse(3 < centre.y < 5 and 0 < centre.z < 3, f"{room_obj.name}'s wall covers the way at x {x}")
 
 
+    def test_5_an_alien_generator(self):
+        """M2-6 (a), Frost's design director/design-frost-m2-6.md: his type-0 "NPC Generator" (KIND_WEIGHTED) with no weights, so the
+        game makes GLOGENDC's default creature, aliens (object_setup.cpp:3262-3335 at avpx_main 0a57a97d); NOT his "Alien Drone", a
+        type-1 creature placed once at load. Any number of them; exported as an AVPGENER with its extended settings (GENEXSET)."""
+        from avp_blender_plugin.scratch.blender import placeables as his
+        from avp_blender_plugin.raw_rif import read_tree, walk_tree
+
+        clear()
+        place(bpy.ops.avp_blender_plugin.scratch_place_room, (0, 0, 0))
+        place(bpy.ops.avp_blender_plugin.scratch_player_start, (0, 0, 0.5))
+        place(bpy.ops.avp_blender_plugin.scratch_global_generator, (1, 1, 0.5))
+        generators = [place(bpy.ops.avp_blender_plugin.scratch_alien_generator, (2, 2, 0.5)),
+                      place(bpy.ops.avp_blender_plugin.scratch_alien_generator, (-2, 2, 0.5))]
+        for obj in generators:
+            self.assertEqual(obj.get(ui.KIND), ui.ALIEN_GENERATOR)
+            self.assertEqual(obj.get(his.PLACEABLE_PROP), his.KIND_WEIGHTED)
+            self.assertEqual(obj.rif_placeable.kind, his.KIND_WEIGHTED)
+            self.assertEqual(obj.rif_placeable.npc_type, "0", "type 0: a generator, not a creature")
+            weights = [getattr(obj.rif_placeable, name) for name in dir(obj.rif_placeable) if name.startswith("mix_")]
+            self.assertTrue(weights and all(w == 0 for w in weights), "no weights: the level's default creature")
+            self.assertFalse(obj.rif_placeable.inactive)
+        if bpy.context.scene.world is None:
+            bpy.context.scene.world = bpy.data.worlds.new("World")
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_export(filepath=str(PROOF / "generators.rif")), {'FINISHED'})
+        raw = (PROOF / "generators.rif").read_bytes()
+        ids = [node.identifier for node in walk_tree(read_tree(raw))]
+        self.assertGreaterEqual(raw.count(b"AVPGENER"), 2, "both generators (no multiplayer start in this level)")
+        self.assertGreaterEqual(raw.count(b"GENEXSET"), 2, "each with its extended settings, its weights all zero")
+        self.assertIn(b"GLOGENDC", raw)
+        self.assertEqual(ids[0], b"REBINFF2")
+
+
 if __name__ == "__main__":
     result = unittest.main(argv=["test_scratch_modules"], exit=False).result
     print(f"SCRATCH MODULES: {result.testsRun} tests, {len(result.failures)} failures, {len(result.errors)} errors", flush=True)
