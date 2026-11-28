@@ -11,6 +11,7 @@ Each case below is a way the tool could be wrong, and the first two it actually 
 
 Stdlib only: `python -I tests/test_port_blendavp.py`, or in the suite (tests/__init__.py).
 """
+import ast
 import importlib.util
 import json
 import unittest
@@ -185,6 +186,35 @@ class PropertiesFromAFunction(unittest.TestCase):
         specs = {"his.py": {"names": ["collect", "_door_changed"], "properties_from": {"register_doors": ["rif_door_open"]}}}
         port.property_closure(texts, specs, [], {"scratch/blender/his.py": ("his.py", "def collect(obj):\n    return obj.rif_door_open\n")},
                               [], {})
+
+    def taken_strings(self, out):
+        """Every string in the register_properties() the tool wrote, as Python reads it."""
+        made = next(n for n in ast.parse(out).body if getattr(n, "name", "") == "register_properties")
+        return [n.value for n in ast.walk(made) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+
+    def test_a_string_across_lines_keeps_its_text(self):
+        # Vasquez's NIT on 38287c3: moving a line to the new indent took spaces off the lines INSIDE a string that spans lines, which
+        # changes the string. A line inside a string is kept as it is; only the code around it moves
+        his = ("import bpy\n\n"
+               "def register_doors():\n"
+               "        bpy.types.Object.rif_door_note = bpy.props.StringProperty(description=\"\"\"Opens\n"
+               "        when a marine is near\n"
+               "  and shuts.\"\"\", name=f\"\"\"Door\n"
+               "          {1 + 1}\"\"\")\n\n"
+               "def collect(obj):\n    return obj.rif_door_note\n")
+        out = port.extract("his.py", his, {"names": ["collect"], "properties_from": {"register_doors": ["rif_door_note"]}}, [])
+        strings = self.taken_strings(out)
+        self.assertIn("Opens\n        when a marine is near\n  and shuts.", strings)
+        self.assertIn("Door\n          ", strings)   # the f-string's text part (Python 3.12+ reads an f-string as tokens of its own)
+
+    def test_a_module_level_string_across_lines_keeps_its_text(self):
+        # the same for "properties" (his module-level lines): each moves 4 spaces in, but the lines inside a string mustn't
+        his = ("import bpy\n\n"
+               "bpy.types.Object.rif_kind = bpy.props.StringProperty(description='''One\n"
+               "two''')\n\n"
+               "def collect(obj):\n    return obj.rif_kind\n")
+        out = port.extract("his.py", his, {"names": ["collect"], "properties": ["Object"]}, [])
+        self.assertIn("One\ntwo", self.taken_strings(out))
 
 
 class RegisteredProperties(unittest.TestCase):
