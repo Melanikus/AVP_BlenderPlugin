@@ -141,6 +141,30 @@ class Extraction(unittest.TestCase):
         self.assertNotIn("\nbpy.types.Object.rif_flag", out)   # never at module level
 
 
+class AcrossTheExtractedFiles(unittest.TestCase):
+    """What one extracted file uses of another must be extracted there too (Vasquez, 2026-11-28: placeables calls sounds.sound_names,
+    the archive reader that was meant to stay out; a closure inside one file can't see an attribute call)."""
+
+    SOUNDS = ("sounds.py", {"shipped_list", "NONE_CHOICE"}, "def shipped_list():\n    return []\n\nNONE_CHOICE = '__none__'\n")
+
+    def test_an_attribute_call_into_what_was_left_out_stops(self):
+        placeables = ("placeables.py", {"items"}, "from . import sounds\n\ndef items():\n    return sounds.sound_names()\n")
+        with self.assertRaises(port.PortError) as raised:
+            port.cross_module_closure({"placeables": placeables, "sounds": self.SOUNDS})
+        self.assertIn("sounds.sound_names", str(raised.exception))
+
+    def test_a_from_import_of_what_was_left_out_stops(self):
+        placeables = ("placeables.py", {"items"}, "def items():\n    from .sounds import index\n    return index()\n")
+        with self.assertRaises(port.PortError) as raised:
+            port.cross_module_closure({"placeables": placeables, "sounds": self.SOUNDS})
+        self.assertIn("sounds.index", str(raised.exception))
+
+    def test_what_was_taken_passes(self):
+        placeables = ("placeables.py", {"items"},
+                      "from . import sounds\nfrom .sounds import NONE_CHOICE\n\ndef items():\n    return sounds.shipped_list() or NONE_CHOICE\n")
+        port.cross_module_closure({"placeables": placeables, "sounds": self.SOUNDS})
+
+
 class TheFilesItMade(unittest.TestCase):
     def test_scratch_is_what_the_manifest_makes(self):
         manifest = json.loads((ROOT / "tools" / "port_manifest.json").read_text(encoding="utf-8"))
