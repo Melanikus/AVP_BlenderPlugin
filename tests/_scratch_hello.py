@@ -27,6 +27,18 @@ def _pick(names, logical):
     return found[0]
 
 
+def set_hello_world(scene):
+    """The World's ambient as 11-21 set it: its Background node, 0.3 grey, strength 1 (AdiJager's export reads that node; world.color,
+    the viewport's, isn't read: 2026-11-28's first run set only that, and the level came out at Blender's default 0.05 grey, 13/255).
+    The testbase maker (tests/_scratch_testbase.py) uses it too."""
+    world = scene.world or bpy.data.worlds.new("World")
+    scene.world = world
+    world.use_nodes = True
+    background = next(node for node in world.node_tree.nodes if node.type == "BACKGROUND")
+    background.inputs["Color"].default_value = (0.3, 0.3, 0.3, 1.0)
+    background.inputs["Strength"].default_value = 1.0
+
+
 def make_hello(data, proof):
     """Both hello levels, made in the current (emptied) scene; returns ({slot: texture name}, hello.rif path, hello_sp.rif path)."""
     scene = bpy.context.scene
@@ -48,14 +60,7 @@ def make_hello(data, proof):
     lamp.data.energy = 2000.0
     lamp.location = (0.0, 0.0, 3.0)
     scene.collection.objects.link(lamp)
-    # the World's ambient as 11-21 set it: its Background node, 0.3 grey, strength 1 (AdiJager's export reads that node; world.color,
-    # the viewport's, isn't read: 2026-11-28's first run set only that, and the level came out at Blender's default 0.05 grey, 13/255)
-    world = scene.world or bpy.data.worlds.new("World")
-    scene.world = world
-    world.use_nodes = True
-    background = next(node for node in world.node_tree.nodes if node.type == "BACKGROUND")
-    background.inputs["Color"].default_value = (0.3, 0.3, 0.3, 1.0)
-    background.inputs["Strength"].default_value = 1.0
+    set_hello_world(scene)
 
     scene.cursor.location = (0.0, 0.0, 0.5)
     assert bpy.ops.avp_blender_plugin.scratch_global_generator() == {'FINISHED'}
