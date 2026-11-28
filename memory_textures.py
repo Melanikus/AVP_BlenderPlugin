@@ -20,7 +20,10 @@ def game_path(name):
     path = name.replace("\\", "/").lower()
     if path.startswith("graphics/"):
         path = path[9:]
+    # A control character (0x00-0x1f, 0x7f) is refused too (Vasquez's Low on 58949f5): a pack's own spelling of a name now goes into
+    # a new level's RIM_PATH and from there into its BMPNAMES (scratch/ui.py), and no stock name holds one (2,548 names, 2026-11-28)
     if (not path or ":" in path or path.startswith("/")
+            or any(ord(c) < 0x20 or ord(c) == 0x7f for c in path)
             or any(p in ("", ".", "..") for p in path.split("/"))):
         raise ValueError(f"Invalid game texture path: {name!r}")
     return "graphics/" + path

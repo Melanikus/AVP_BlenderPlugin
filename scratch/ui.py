@@ -9,21 +9,34 @@ What this file gives the artist:
   - each slot's game texture, chosen from the game's own texture packs, read in memory (memory_textures.py: nothing is ever unpacked
     to disk, so no name inside a pack can steer a file);
   - Player Start (single player, one a level), Multiplayer Start (as many as wanted) and Global Generator Data (one a level);
-  - Validate Level and Export From Scratch, shown but not usable yet: they wait on the from-scratch writer, which is ported from
-    AdiJager's BlendAvP by tools/port_blendavp.py into scratch/rif/ (Drake's P2).
+  - Validate Level and Export From Scratch: AdiJager's own from-scratch writer, ported word for word from his BlendAvP by
+    tools/port_blendavp.py (scratch/rif/: the writer; scratch/blender/: the pieces of his operators.py, placeables.py and sounds.py that
+    read a scene for it). Nothing of his is edited by hand: this file is the edge where his code meets ours.
 
-What it writes for that writer: each material names its game texture in "RIM_PATH" with an image node holding the texture, which is
-what his _material_texture_path and _material_image_size read (operators.py at his e637f19), so his code is used as it is. The objects
-get his own properties (rif_object_type and the rest) once his placeables are ported and registered: _his_schema below says where.
+How the two meet:
+  - each material names its game texture in "RIM_PATH", with an image node holding the texture: what his _material_texture_path and
+    _material_image_size read;
+  - each object we place carries his own properties (_his_schema: rif_object_type MODULE on a room; his placeable kind, and the player
+    start's marker, on the starts and the generator): what his _gather_meshes, _resolve_player_start, _collect_spawns and
+    _collect_global_generator read;
+  - export_level() makes the calls his RIF_OT_export._export_level makes (his operators.py:390-545 at e637f19), in his order, with
+    hello's settings fixed (no global scale, prelight on, runtime lights on, link mode AUTO, no shape-flags override) and the kinds a new
+    level has none of yet (waypoints, sounds, paths, switches...) left out: Open Inteng places those on his path.
 """
 
 import os
+import re
 
 import bmesh
 import bpy
+from bpy_extras.io_utils import ExportHelper
 
 from ..materials import _new_principled
 from ..memory_textures import MemoryTextures
+from .blender import export as _his
+from .blender import placeables as _his_placeables
+from .rif import lighting as _his_lighting
+from .rif.builder import build_rif_level
 
 # The owner's Steam copy, the usual place of the game's data (the importer's default too, operator.py STEAM_AVP)
 STEAM_AVP = r"C:\Program Files (x86)\Steam\steamapps\common\Aliens versus Predator Classic"
@@ -67,13 +80,26 @@ def _is_environment_texture(key):
     return key.startswith("graphics/envrnmts/") or key.startswith("graphics/mission pack/envrnmts/")
 
 
+# Our kinds -> his placeable kinds (placeables.py KIND_*), for the objects that are his placeables
+_HIS_KIND = {PLAYER_START: _his_placeables.KIND_PLAYER_START_SP, MP_START: _his_placeables.KIND_PLAYER_START_MP,
+             GENERATOR: _his_placeables.KIND_GLOBAL_GENERATOR}
+
+
 def _his_schema(obj, kind):
-    """Give an object AdiJager's own properties, which his collectors read when exporting (operators.py _collect_spawns,
-    _collect_global_generator; placeables.py: rif_object_type MODULE for a room, his start and generator kinds for the others).
-    They exist only once his placeables are ported and registered (scratch/blender/, P3's second step); until then the object
-    carries only our KIND, and Export From Scratch stays off."""
-    if kind == ROOM and hasattr(bpy.types.Object, "rif_object_type"):
+    """Give an object AdiJager's own properties, as his own Add > AvP entries set them (his placeables.py _make_operator, :3001-3260
+    at e637f19), so his collectors find it when exporting. A room is geometry, not a placeable: it's a module by its object type.
+    The single-player start also carries his older marker, which is what his _resolve_player_start looks for."""
+    if kind == ROOM:
         obj.rif_object_type = 'MODULE'
+        return
+    his = _HIS_KIND[kind]
+    obj[_his_placeables.PLACEABLE_PROP] = his
+    obj.rif_placeable.kind = his
+    obj.rif_placeable.npc_type = "0"
+    if kind == PLAYER_START:
+        obj[_his.MARKER_PROP] = _his.PLAYER_START_MARKER
+    if kind == MP_START:
+        obj.rif_placeable.race_alien = False   # his preset: Marine + Predator, the commonest in retail
 
 
 def _rooms_kind(obj):
@@ -212,7 +238,11 @@ class AVP_SCRATCH_OT_set_texture(bpy.types.Operator):
             self.report({'ERROR'}, f"That texture can't be read: {error}")
             return {'CANCELLED'}
         index = [key for key, _ in SLOTS].index(self.slot)
-        material = context.active_object.data.materials[index]
+        materials = context.active_object.data.materials
+        if index >= len(materials) or materials[index] is None:
+            self.report({'ERROR'}, f"This room has no {self.slot.lower()} slot any more: place a new room")
+            return {'CANCELLED'}
+        material = materials[index]
         nodes, links, bsdf = _new_principled(material)
         node = nodes.new("ShaderNodeTexImage")
         node.image = image
@@ -278,37 +308,101 @@ class AVP_SCRATCH_OT_global_generator(bpy.types.Operator):
         return {'FINISHED'}
 
 
-_WAITS = "Waits on the from-scratch writer (ported from AdiJager's BlendAvP into scratch/rif/, not in yet)"
+# A level's name is its file's name: letters, digits, "_" and "-" only, as the game's own levels are named (Tao 3: anything else is
+# refused, with the reason, before a byte is written)
+LEVEL_NAME = re.compile(r"[A-Za-z0-9_-]{1,60}")
+
+
+def export_level(operator, context, level_name):
+    """The level in the scene as .rif bytes, or None (the reason reported): his _export_level's calls, in his order, for what a new
+    level holds (rooms, starts, the Global Generator Data, lights and the World). His own warnings go to the operator as his do."""
+    objs = _his._gather_meshes(context, False)
+    if not objs and not _his._has_placeables(context):
+        _his._report(operator, {"ERROR"}, "No room to export: Place Room first")
+        return None
+    player_start = _his._resolve_player_start(context)
+    placed_specs = _his._collect_placed_objects(context, objs)
+    tex_paths, bitmap_mapping = _his._build_bitmap_mapping(objs, [spec["mesh"] for spec in placed_specs])
+    texture_sizes, unknown_sizes = _his._texture_size_table(objs, [spec["mesh"] for spec in placed_specs])
+    if unknown_sizes:
+        _his._report(operator, {"WARNING"}, f"{len(unknown_sizes)} slot(s) have no texture and are written as 128x128: "
+                     + ", ".join(unknown_sizes[:4]) + (" ..." if len(unknown_sizes) > 4 else ""))
+    hierarchy = _his._build_hierarchy(objs, "AUTO")
+    visibility = _his._visibility_links(objs, "AUTO")
+    _his._report_layout(operator, context, objs, hierarchy, visibility)
+    placed_objs = [obj for obj in context.scene.objects if any(obj.data is spec["mesh"] for spec in placed_specs)]
+    originals = _his._apply_bitmap_indices(objs + placed_objs, bitmap_mapping)
+    try:
+        world_colour, world_strength = _his._world_color_strength(context)
+        if _his._scene_world(context) is not None:
+            prelight_colour = _his_lighting.world_ambient_colour(world_colour, world_strength)
+            ambient_level = _his_lighting.world_ambient_level(world_colour, world_strength)
+        else:
+            ambient_level = _his.AMBIENT_WITHOUT_WORLD
+            prelight_colour = (ambient_level << 16) | (ambient_level << 8) | ambient_level
+            _his._report(operator, {"WARNING"}, "No World in the scene, so the level has no ambient light "
+                         f"(using {_his.AMBIENT_WITHOUT_WORLD}/255)")
+        lights, skipped, dark = _his._collect_scene_lights(context, _his.DEFAULT_LIGHT_RANGE_MM / 1000.0)
+        if skipped:
+            _his._report(operator, {"WARNING"}, "Skipped unsupported light types: " + ", ".join(sorted(skipped)))
+        if dark:
+            _his._report(operator, {"WARNING"}, f"{dark} light(s) had zero Power and were ignored")
+        object_intensities = _his._bake_object_lights(objs + placed_objs, lights, prelight_colour)
+        by_name = {obj.name: object_intensities[index] for index, obj in enumerate(objs + placed_objs)
+                   if index < len(object_intensities)}
+        for spec in placed_specs:
+            spec["prelight"] = by_name.get(spec["name"])
+        _his._report_bake_quality(operator, object_intensities, prelight_colour, len(lights))
+        spawns, skipped_spawns = _his._collect_spawns(context, objs)
+        _his._report_spawns(operator, spawns, skipped_spawns)
+        _his._report_player_start(operator, player_start, spawns)
+        return build_rif_level(
+            objs, level_name, texture_paths=tex_paths, texture_sizes=texture_sizes, player_start=player_start,
+            hierarchy=hierarchy, visibility=visibility, global_scale=None, ambient=ambient_level, include_litscale=False,
+            include_prelight=True, prelight_colour=prelight_colour, object_intensities=object_intensities, lights=lights,
+            emit_runtime_lights=True, shape_flags_override=None, spawns=spawns,
+            global_generator=_his._collect_global_generator(context), placed_objects=placed_specs,
+            sound_directory=_his._sound_directory(context), envir=_his._envir_settings(context))
+    finally:
+        _his._restore_bitmap_indices(originals)
 
 
 class AVP_SCRATCH_OT_validate(bpy.types.Operator):
-    """Check the level before export"""
+    """Check the level: make it in memory, with every warning the export gives, and write nothing"""
     bl_idname = "avp_blender_plugin.scratch_validate"
     bl_label = "Validate Level"
 
-    @classmethod
-    def poll(cls, context):
-        cls.poll_message_set(_WAITS)
-        return False
-
     def execute(self, context):
-        self.report({'ERROR'}, _WAITS)
-        return {'CANCELLED'}
+        data = export_level(self, context, "validate")
+        if data is None:
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"The level can be exported ({len(data)} bytes); see any warnings above")
+        return {'FINISHED'}
 
 
-class AVP_SCRATCH_OT_export(bpy.types.Operator):
-    """Write the level made here as a .rif"""
+class AVP_SCRATCH_OT_export(bpy.types.Operator, ExportHelper):
+    """Write the level made here as a .rif (its file name is the level's name)"""
     bl_idname = "avp_blender_plugin.scratch_export"
     bl_label = "Export From Scratch"
-
-    @classmethod
-    def poll(cls, context):
-        cls.poll_message_set(_WAITS)
-        return False
+    filename_ext = ".rif"
+    filter_glob: bpy.props.StringProperty(default="*.rif", options={'HIDDEN'})
 
     def execute(self, context):
-        self.report({'ERROR'}, _WAITS)
-        return {'CANCELLED'}
+        stem = os.path.splitext(os.path.basename(self.filepath))[0]
+        if not LEVEL_NAME.fullmatch(stem):
+            self.report({'ERROR'}, f"{stem!r} can't be a level's name: letters, digits, _ and - only, 60 at most")
+            return {'CANCELLED'}
+        data = export_level(self, context, stem)
+        if data is None:
+            return {'CANCELLED'}
+        try:
+            with open(self.filepath, "wb") as handle:
+                handle.write(data)
+        except OSError as error:
+            self.report({'ERROR'}, f"The level can't be written: {error}")
+            return {'CANCELLED'}
+        self.report({'INFO'}, f"{stem}.rif written ({len(data)} bytes)")
+        return {'FINISHED'}
 
 
 # --------------------------------------------------------------------------------------------------------------------------------
@@ -371,13 +465,28 @@ classes = (AVP_SCRATCH_TextureName, AVP_SCRATCH_LevelSettings, AVP_SCRATCH_OT_lo
            AVP_SCRATCH_OT_validate, AVP_SCRATCH_OT_export, AVP_SCRATCH_PT_new_level, AVP_SCRATCH_MT_add)
 
 
+# His settings groups, registered here as his register() did (his operators.register :3707-3716 and placeables.register_placeables
+# :3936-4105 at e637f19): only the ones his collectors read. A group used inside another is registered first.
+_HIS_CLASSES = (_his_placeables.AVP_SCRATCH_SwitchTarget, _his_placeables.AVP_SCRATCH_PlaceableSettings, _his.AVP_SCRATCH_LightSettings)
+
+
 def register_extras():
-    """What register() adds besides the classes: the scene's settings and the Add menu entry."""
+    """What register() adds besides the classes: the scene's settings, the Add menu entry, and his settings groups and properties."""
     bpy.types.Scene.avp_scratch = bpy.props.PointerProperty(type=AVP_SCRATCH_LevelSettings)
+    for cls in _HIS_CLASSES:
+        bpy.utils.register_class(cls)
+    _his_placeables.register_properties()
+    bpy.types.Object.rif_placeable = bpy.props.PointerProperty(type=_his_placeables.AVP_SCRATCH_PlaceableSettings)
+    bpy.types.Object.rif_light = bpy.props.PointerProperty(type=_his.AVP_SCRATCH_LightSettings)
     bpy.types.VIEW3D_MT_add.append(_add_menu)
 
 
 def unregister_extras():
     bpy.types.VIEW3D_MT_add.remove(_add_menu)
+    del bpy.types.Object.rif_light
+    del bpy.types.Object.rif_placeable
+    _his_placeables.unregister_properties()
+    for cls in reversed(_HIS_CLASSES):
+        bpy.utils.unregister_class(cls)
     del bpy.types.Scene.avp_scratch
     clear_packs()

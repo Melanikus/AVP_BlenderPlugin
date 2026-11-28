@@ -8,11 +8,15 @@ It checks, in a background Blender with only this add-on (scratch/ui.py):
     height, a UV map, and three slots, Floor (the one face looking up), Walls (four) and Ceiling (the one looking down);
   - the room's size is held to 0.5..200 m whatever is asked;
   - one single-player start and one Global Generator Data a level (a second is refused), and any number of multiplayer starts;
-  - Validate Level and Export From Scratch can't be run yet (they wait on the ported writer);
+  - Export From Scratch refuses a file name that can't be a level's name, and writes nothing;
   - with the game's data: Load Game Textures lists the game's level textures from its packs, read in memory; a texture set on the
     Floor slot gives the material an image node with that texture and names it in RIM_PATH (what AdiJager's writer reads), and a
     name the packs didn't offer is refused; and while the textures are read and set, no file is opened to write and no folder is
-    made (NoWrites, which a control shows does see a write).
+    made (NoWrites, which controls show does see a write, by open and by pathlib);
+  - "hello" from zero, through our operators only: a room with three game textures, a point light, the World, the Global Generator
+    Data and a multiplayer start, Validate, then Export From Scratch (AdiJager's ported writer) writes hello.rif and nothing else;
+    our own reader takes it, and it holds one module shape, the three textures' names, the start (AVPGENER) and the generator
+    (GLOGENDC), and no single-player start; with the Player Start added, hello_sp.rif holds AVPSTART too.
 
 Run headlessly with -- <game data folder> (only read; this proof writes nothing anywhere but its own proof folder, which it prints):
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_new_level.py -- <game data>
@@ -48,32 +52,47 @@ UPSTREAM = ("export_scene.rif", "object.rif_", "rif.", "RIF_")
 
 class NoWrites:
     """While it's on, every file Python opens to write, and every folder it makes, is recorded (and still done): the texture
-    steps must do neither. (A check on the game folder's files would be fooled by its owner saving a map meanwhile.)"""
+    steps must do neither. (A check on the game folder's files would be fooled by its owner saving a map meanwhile.) It watches each
+    way Python writes: builtins.open and io.open (pathlib's write_bytes and write_text go through io.open), os.open with a writing flag,
+    os.makedirs and os.mkdir (Vasquez's NIT on 58949f5)."""
+
+    WRITING = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
 
     def __enter__(self):
         import builtins
+        import io
         self.writes = []
-        self._open, self._makedirs, self._mkdir = builtins.open, os.makedirs, os.mkdir
+        self._saved = (builtins.open, io.open, os.open, os.makedirs, os.mkdir)
+        real_open, real_io_open, real_os_open, real_makedirs, real_mkdir = self._saved
 
-        def watched_open(file, mode="r", *rest, **named):
-            if any(letter in mode for letter in "wax+"):
-                self.writes.append(("open", str(file), mode))
-            return self._open(file, mode, *rest, **named)
+        def watched(real):
+            def opener(file, mode="r", *rest, **named):
+                if isinstance(mode, str) and any(letter in mode for letter in "wax+"):
+                    self.writes.append(("open", str(file), mode))
+                return real(file, mode, *rest, **named)
+            return opener
+
+        def watched_os_open(path, flags, *rest, **named):
+            if flags & self.WRITING:
+                self.writes.append(("os.open", str(path), flags))
+            return real_os_open(path, flags, *rest, **named)
 
         def watched_makedirs(name, *rest, **named):
             self.writes.append(("makedirs", str(name), ""))
-            return self._makedirs(name, *rest, **named)
+            return real_makedirs(name, *rest, **named)
 
         def watched_mkdir(name, *rest, **named):
             self.writes.append(("mkdir", str(name), ""))
-            return self._mkdir(name, *rest, **named)
+            return real_mkdir(name, *rest, **named)
 
-        builtins.open, os.makedirs, os.mkdir = watched_open, watched_makedirs, watched_mkdir
+        builtins.open, io.open = watched(real_open), watched(real_io_open)
+        os.open, os.makedirs, os.mkdir = watched_os_open, watched_makedirs, watched_mkdir
         return self
 
     def __exit__(self, *exc):
         import builtins
-        builtins.open, os.makedirs, os.mkdir = self._open, self._makedirs, self._mkdir
+        import io
+        builtins.open, io.open, os.open, os.makedirs, os.mkdir = self._saved
         return False
 
 
@@ -147,9 +166,10 @@ class NewLevelProof(unittest.TestCase):
         self.assertEqual([len(kind(k)) for k in (ui.PLAYER_START, ui.GENERATOR, ui.MP_START)], [1, 1, 3])
         self.assertTrue(all(obj.type == 'EMPTY' for obj in kind(ui.MP_START) + kind(ui.PLAYER_START)))
 
-    def test_5_validate_and_export_wait_on_the_writer(self):
-        self.assertFalse(bpy.ops.avp_blender_plugin.scratch_validate.poll())
-        self.assertFalse(bpy.ops.avp_blender_plugin.scratch_export.poll())
+    def test_5_a_bad_level_name_is_refused(self):
+        self.refused(bpy.ops.avp_blender_plugin.scratch_export, "can't be a level's name",
+                     filepath=str(PROOF / "two words.rif"))
+        self.assertFalse((PROOF / "two words.rif").exists())
 
     def test_6_game_textures_in_memory(self):
         settings = bpy.context.scene.avp_scratch
@@ -185,6 +205,66 @@ class NewLevelProof(unittest.TestCase):
             with open(PROOF / "control.txt", "w", encoding="ascii") as handle:
                 handle.write("x")
         self.assertEqual([kind for kind, _, _ in watch.writes], ["open"])
+        with NoWrites() as watch:
+            (PROOF / "control2.txt").write_bytes(b"x")   # pathlib, through io.open
+        self.assertEqual([kind for kind, _, _ in watch.writes], ["open"])
+
+    def test_8_hello_from_zero(self):
+        """The owner's "hello": one 10 x 8 x 4 m room with game textures, a point light and the World's ambient, the Global
+        Generator Data, and a start: a multiplayer start for hello.rif, the single-player start too for hello_sp.rif. Each is made
+        through our operators only, validated, exported by AdiJager's ported writer, and read back by our own reader."""
+        from avp_blender_plugin.raw_rif import read_tree, walk_tree
+
+        scene = bpy.context.scene
+        for obj in list(scene.objects):
+            bpy.data.objects.remove(obj)
+        scene.cursor.location = (0.0, 0.0, 0.0)
+        settings = scene.avp_scratch
+        if not len(settings.textures):
+            settings.game_data = str(DATA)
+            bpy.ops.avp_blender_plugin.scratch_load_textures()
+        names = [item.name for item in settings.textures]
+        picks = {"floor": next(n for n in names if "floor" in n.lower()),
+                 "walls": next(n for n in names if "wall" in n.lower()),
+                 "ceiling": next(n for n in names if "ceiling" in n.lower())}
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_place_room(), {'FINISHED'})
+        for slot, name in picks.items():
+            setattr(settings, slot, name)
+            self.assertEqual(bpy.ops.avp_blender_plugin.scratch_set_texture(slot=slot.upper()), {'FINISHED'})
+        light = bpy.data.objects.new("Lamp", bpy.data.lights.new("Lamp", 'POINT'))
+        light.location = (0.0, 0.0, 3.0)
+        scene.collection.objects.link(light)
+        if scene.world is None:
+            scene.world = bpy.data.worlds.new("World")
+        scene.cursor.location = (0.0, 0.0, 0.5)
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_global_generator(), {'FINISHED'})
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_mp_start(), {'FINISHED'})
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_validate(), {'FINISHED'})
+
+        def exported(name):
+            with NoWrites() as watch:
+                self.assertEqual(bpy.ops.avp_blender_plugin.scratch_export(filepath=str(PROOF / f"{name}.rif")), {'FINISHED'})
+            self.assertEqual([(kind, Path(path).name) for kind, path, _ in watch.writes], [("open", f"{name}.rif")])
+            raw = (PROOF / f"{name}.rif").read_bytes()
+            ids = [node.identifier for node in walk_tree(read_tree(raw))]
+            return raw, ids
+
+        raw, ids = exported("hello")
+        self.assertEqual(ids[0], b"REBINFF2")
+        self.assertEqual(ids.count(b"REBSHAPE"), 1, "one room, one module shape")
+        self.assertIn(b"BMPNAMES", ids)
+        for name in picks.values():
+            logical = name[len("graphics\\"):].encode("latin-1")
+            self.assertIn(logical, raw, f"the texture {name} isn't named in the level")
+        self.assertIn(b"AVPGENER", raw, "the multiplayer start")
+        self.assertIn(b"GLOGENDC", raw, "the Global Generator Data")
+        self.assertNotIn(b"AVPSTART", raw, "hello.rif has no single-player start")
+
+        scene.cursor.location = (1.0, 1.0, 0.5)
+        self.assertEqual(bpy.ops.avp_blender_plugin.scratch_player_start(), {'FINISHED'})
+        raw_sp, ids_sp = exported("hello_sp")
+        self.assertIn(b"AVPSTART", raw_sp, "the single-player start")
+        print(f"HELLO: hello.rif {len(raw)} bytes, hello_sp.rif {len(raw_sp)} bytes, in {PROOF}", flush=True)
 
 
 if __name__ == "__main__":
