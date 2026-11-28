@@ -65,6 +65,15 @@ class _Builder:
             self.verts.append(key)
         return self._index[key]
 
+    def finished(self):
+        """(verts, faces, slots, uvs), the corners numbered in order of (x, y, z): the order P3's first Place Room had (bmesh's
+        create_cube), so a plain room's baked light per corner (SHPVTINT) is still 11-21's byte for byte (Drake's P5 test_5)."""
+        order = sorted(range(len(self.verts)), key=lambda i: self.verts[i])
+        new_index = {old: new for new, old in enumerate(order)}
+        verts = [self.verts[i] for i in order]
+        faces = [tuple(new_index[i] for i in face) for face in self.faces]
+        return verts, faces, self.slots, self.uvs
+
     def quad(self, corners, normal, slot, uvs):
         """A face of four corners, turned so that it faces `normal` (their order reversed if it doesn't)."""
         a, b, c = corners[0], corners[1], corners[2]
@@ -102,22 +111,15 @@ def room(width, depth, height, holes=(), inward=True):
     def open_cell(wall, u0, u1, v0, v1):
         return any(h[0] <= u0 + 1e-9 and u1 <= h[1] + 1e-9 and h[2] <= v0 + 1e-9 and v1 <= h[3] + 1e-9 for h in by_wall[wall])
 
-    # the floor and the ceiling, cell by cell, each one texture across the whole
-    for i in range(len(xs) - 1):
-        for j in range(len(ys) - 1):
-            x0, x1, y0, y1 = xs[i], xs[i + 1], ys[j], ys[j + 1]
-            uv = [((x + hx) / width, (y + hy) / depth) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
-            shape.quad([(x0, y0, 0.0), (x1, y0, 0.0), (x1, y1, 0.0), (x0, y1, 0.0)], (0, 0, sign), FLOOR, uv)
-            shape.quad([(x0, y0, height), (x1, y0, height), (x1, y1, height), (x0, y1, height)], (0, 0, -sign), CEILING, uv)
-
-    # the walls: (the cut lines along it, its point at (u, v), the way into the room, u's way as seen from inside)
+    # the walls first, then the floor, then the ceiling (P3's first Place Room's order, bmesh's create_cube: -X, +Y, +X, -Y), each
+    # wall as (the cut lines along it, its point at (u, v), the way into the room, u's way as seen from inside)
     walls = {
         "PX": (ys, lambda u, v: (hx, u, v), (-sign, 0, 0), lambda u: (hy - u) / depth),
         "NX": (ys, lambda u, v: (-hx, u, v), (sign, 0, 0), lambda u: (u + hy) / depth),
         "PY": (xs, lambda u, v: (u, hy, v), (0, -sign, 0), lambda u: (u + hx) / width),
         "NY": (xs, lambda u, v: (u, -hy, v), (0, sign, 0), lambda u: (hx - u) / width),
     }
-    for wall in WALLS:
+    for wall in ("NX", "PY", "PX", "NY"):
         cuts, at, normal, across = walls[wall]
         for i in range(len(cuts) - 1):
             for k in range(len(zs) - 1):
@@ -127,7 +129,15 @@ def room(width, depth, height, holes=(), inward=True):
                 corners = [at(u0, v0), at(u1, v0), at(u1, v1), at(u0, v1)]
                 uv = [(across(u), v / height) for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1))]
                 shape.quad(corners, normal, WALL, uv)
-    return shape.verts, shape.faces, shape.slots, shape.uvs
+
+    # the floor, then the ceiling, cell by cell, each one texture across the whole
+    for z, normal, slot in ((0.0, (0, 0, sign), FLOOR), (height, (0, 0, -sign), CEILING)):
+        for i in range(len(xs) - 1):
+            for j in range(len(ys) - 1):
+                x0, x1, y0, y1 = xs[i], xs[i + 1], ys[j], ys[j + 1]
+                uv = [((x + hx) / width, (y + hy) / depth) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+                shape.quad([(x0, y0, z), (x1, y0, z), (x1, y1, z), (x0, y1, z)], normal, slot, uv)
+    return shape.finished()
 
 
 def corridor(length, width, height, along="X"):

@@ -72,6 +72,17 @@ KIND_PARTICLE_GENERATOR = "PARTICLE_GENERATOR"
 KIND_SOUND = "SOUND"
 
 
+class AVP_SCRATCH_ModuleLink(bpy.types.PropertyGroup):
+    """One module this module is linked to, by name."""
+
+    target_name: bpy.props.StringProperty(
+        name="Module",
+        description=(
+            "Name of the module to link to. The engine matches on an id "
+            "derived from the name, so renaming that object breaks the link"),
+        default="")
+
+
 class AVP_SCRATCH_SwitchTarget(bpy.types.PropertyGroup):
     """One object a switch sends to, named the way the artist named it."""
 
@@ -1580,6 +1591,126 @@ def register_properties():
             "retail's 663 tracks leave this at zero, so it is a correction "
             "rather than part of the design"),
         default=(0, 0, 0), subtype="XYZ", size=3)
+    bpy.types.Object.rif_module_door = bpy.props.BoolProperty(
+        name="Door",
+        description=(
+            "This module is a door. The engine moves it along the shape it "
+            "already has, so the geometry is the door and the strategy only "
+            "says how it behaves"),
+        default=False)
+    bpy.types.Object.rif_module_door_locked = bpy.props.BoolProperty(
+        name="Locked",
+        description=(
+            "Takes the locked path (Objsetup.cpp:1831), so the door sits still "
+            "until a switch opens it. A locked door does not react to the player "
+            "walking up to it; that is what Proximity is for, and it only works "
+            "on an unlocked door"),
+        default=True)
+    bpy.types.Object.rif_module_door_proximity = bpy.props.BoolProperty(
+        name="Opens on approach",
+        description=(
+            "Opens when something comes near (Objsetup.cpp:1919). This is the "
+            "branch taken when Locked is OFF; a locked door ignores it. 136 of "
+            "the 417 retail doors carry this bit alongside Locked, where it "
+            "takes effect only once the door is unlocked"),
+        default=True)
+    bpy.types.Object.rif_module_door_open = bpy.props.BoolProperty(
+        name="Starts open",
+        description=(
+            "The door begins in the open state. Objsetup.cpp:1870 reads this "
+            "bit as exactly that: state = I_door_open when it is set, I_door "
+            "when it is not. Only 6 of the 417 retail doors set it"),
+        default=False)
+    bpy.types.Object.rif_module_door_lift = bpy.props.BoolProperty(
+        name="Switch only",
+        description=(
+            "DoorFlag_Lift (Objsetup.cpp:1915). Opened only by RequestState from "
+            "a switch, a trigger or a lift: this path has no proximity test, so "
+            "the player can never open the door by walking up to it. Despite the "
+            "flag's name the door does not ride a car, because a door is a "
+            "module and only morphs in place between its open and closed shapes. "
+            "This is the only path that honours Starts open, and it wins over "
+            "Opens on approach; Locked and Horizontal are ignored here. 215 of "
+            "the 417 retail doors take this path"),
+        default=False)
+    bpy.types.Object.rif_module_door_horizontal = bpy.props.BoolProperty(
+        name="Horizontal",
+        description=(
+            "The door lies flat, like a hatch (Objsetup.cpp:1836). Only 6 of "
+            "the 417 retail doors carry it"),
+        default=False)
+    bpy.types.Object.rif_module_door_open_seconds = bpy.props.FloatProperty(
+        name="Open time (s)",
+        description=(
+            "How long it takes to open. Retail uses 1.0 for 74 per cent of "
+            "its doors. The field is one byte of tenths, so 25.5 s is the "
+            "ceiling"),
+        default=1.0, min=0.0, max=25.5)
+    bpy.types.Object.rif_module_door_close_seconds = bpy.props.FloatProperty(
+        name="Close time (s)",
+        description=(
+            "How long it takes to close. Retail uses 0.5 for 89 per cent of "
+            "its doors"),
+        default=0.5, min=0.0, max=25.5)
+    bpy.types.Object.rif_module_airduct = bpy.props.BoolProperty(
+        name="Air duct",
+        description=(
+            "An air duct. Aliens always crawl here, the far AI treats it as a "
+            "duct rather than a room, and the clearance a bot needs is halved "
+            "-- which is what lets one fit through a space the player cannot"),
+        default=False)
+    bpy.types.Object.rif_module_fog = bpy.props.BoolProperty(
+        name="Fog",
+        description="Fog fills this module",
+        default=False)
+    bpy.types.Object.rif_module_sky = bpy.props.BoolProperty(
+        name="Open sky",
+        description=(
+            "This module is under open sky. The engine draws the sky only when "
+            "a module the player is standing in carries this, so without it the "
+            "sky colour in World > AvP Level Settings does nothing. Note that a "
+            "starfield, if enabled for the level, replaces the clouds rather "
+            "than joining them"),
+        default=False)
+    bpy.types.Object.rif_module_stairs = bpy.props.BoolProperty(
+        name="Stairs",
+        description=(
+            "Stairs. The engine makes a bot here walk straight at its target "
+            "and ignore waypoints, because it otherwise snags on the small "
+            "polygons of a staircase. The engine's own comment calls this a "
+            "hack, so mark only actual staircases"),
+        default=False)
+    bpy.types.Object.rif_module_links = bpy.props.CollectionProperty(
+        type=AVP_SCRATCH_ModuleLink,
+        description=(
+            "Modules this one is linked to, used when Link Mode is By List. A "
+            "link is mutual: the engine derives the visibility graph from the "
+            "tree, so a one-sided entry still joins both ways"))
+    bpy.types.World.rif_sky_colour = bpy.props.FloatVectorProperty(
+        name="Sky",
+        description=(
+            "The level's sky, as a colour: the engine has no sky texture, it "
+            "fills the void with this. Retail's commonest value is a very dark "
+            "grey, 30 of 255, which is what this default is"),
+        subtype="COLOR", size=3, min=0.0, max=1.0,
+        default=(0.0129, 0.0129, 0.0129))
+    bpy.types.World.rif_stars_in_sky = bpy.props.BoolProperty(
+        name="Stars",
+        description=(
+            "Scatter a starfield across the sky. Retail sets it on 25 of its "
+            "57 levels"),
+        default=False)
+    bpy.types.World.rif_marine_jetpack = bpy.props.BoolProperty(
+        name="Marine jetpack",
+        description="Give the Marine a jetpack",
+        default=False)
+    bpy.types.World.rif_predator_grappling_hook = bpy.props.BoolProperty(
+        name="Grappling hook",
+        description=(
+            "Give the Predator its grappling hook. Off by default, and off in "
+            "the engine's own defaults -- it changes how the race plays more "
+            "than the other weapons do"),
+        default=False)
 
 
 def unregister_properties():
@@ -1690,3 +1821,37 @@ def unregister_properties():
         del bpy.types.Object.rif_track_smoothing
     if hasattr(bpy.types.Object, 'rif_track_object_offset'):
         del bpy.types.Object.rif_track_object_offset
+    if hasattr(bpy.types.Object, 'rif_module_door'):
+        del bpy.types.Object.rif_module_door
+    if hasattr(bpy.types.Object, 'rif_module_door_locked'):
+        del bpy.types.Object.rif_module_door_locked
+    if hasattr(bpy.types.Object, 'rif_module_door_proximity'):
+        del bpy.types.Object.rif_module_door_proximity
+    if hasattr(bpy.types.Object, 'rif_module_door_open'):
+        del bpy.types.Object.rif_module_door_open
+    if hasattr(bpy.types.Object, 'rif_module_door_lift'):
+        del bpy.types.Object.rif_module_door_lift
+    if hasattr(bpy.types.Object, 'rif_module_door_horizontal'):
+        del bpy.types.Object.rif_module_door_horizontal
+    if hasattr(bpy.types.Object, 'rif_module_door_open_seconds'):
+        del bpy.types.Object.rif_module_door_open_seconds
+    if hasattr(bpy.types.Object, 'rif_module_door_close_seconds'):
+        del bpy.types.Object.rif_module_door_close_seconds
+    if hasattr(bpy.types.Object, 'rif_module_airduct'):
+        del bpy.types.Object.rif_module_airduct
+    if hasattr(bpy.types.Object, 'rif_module_fog'):
+        del bpy.types.Object.rif_module_fog
+    if hasattr(bpy.types.Object, 'rif_module_sky'):
+        del bpy.types.Object.rif_module_sky
+    if hasattr(bpy.types.Object, 'rif_module_stairs'):
+        del bpy.types.Object.rif_module_stairs
+    if hasattr(bpy.types.Object, 'rif_module_links'):
+        del bpy.types.Object.rif_module_links
+    if hasattr(bpy.types.World, 'rif_sky_colour'):
+        del bpy.types.World.rif_sky_colour
+    if hasattr(bpy.types.World, 'rif_stars_in_sky'):
+        del bpy.types.World.rif_stars_in_sky
+    if hasattr(bpy.types.World, 'rif_marine_jetpack'):
+        del bpy.types.World.rif_marine_jetpack
+    if hasattr(bpy.types.World, 'rif_predator_grappling_hook'):
+        del bpy.types.World.rif_predator_grappling_hook

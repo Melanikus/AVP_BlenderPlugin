@@ -617,8 +617,10 @@ classes = (AVP_SCRATCH_TextureName, AVP_SCRATCH_LevelSettings, AVP_SCRATCH_OT_lo
 
 
 # His settings groups, registered here as his register() did (his operators.register :3707-3716 and placeables.register_placeables
-# :3936-4105 at e637f19): only the ones his collectors read. A group used inside another is registered first.
-_HIS_CLASSES = (_his_placeables.AVP_SCRATCH_SwitchTarget, _his_placeables.AVP_SCRATCH_PlaceableSettings, _his.AVP_SCRATCH_LightSettings)
+# :3936-4105 at e637f19): only the ones his collectors read. A group used inside another is registered first, and every one before
+# register_properties(), whose rif_module_links is a CollectionProperty of ModuleLink (Drake's M2-1 note)
+_HIS_CLASSES = (_his_placeables.AVP_SCRATCH_SwitchTarget, _his_placeables.AVP_SCRATCH_ModuleLink,
+                _his_placeables.AVP_SCRATCH_PlaceableSettings, _his.AVP_SCRATCH_LightSettings)
 
 
 def register_extras():

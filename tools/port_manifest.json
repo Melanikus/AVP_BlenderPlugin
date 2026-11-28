@@ -221,13 +221,35 @@
         "_PICKUP_VARIANT_ITEMS",
         "_accoutrement_list",
         "_kept_items",
-        "_KEPT_ITEMS"
+        "_KEPT_ITEMS",
+        "RIF_ModuleLink"
       ],
       "properties": [
         "Object",
         "Scene",
         "Material"
-      ]
+      ],
+      "properties_from": {
+        "register_placeables": [
+          "rif_module_door",
+          "rif_module_door_locked",
+          "rif_module_door_proximity",
+          "rif_module_door_open",
+          "rif_module_door_lift",
+          "rif_module_door_horizontal",
+          "rif_module_door_open_seconds",
+          "rif_module_door_close_seconds",
+          "rif_module_airduct",
+          "rif_module_fog",
+          "rif_module_sky",
+          "rif_module_stairs",
+          "rif_module_links",
+          "rif_sky_colour",
+          "rif_stars_in_sky",
+          "rif_marine_jetpack",
+          "rif_predator_grappling_hook"
+        ]
+      }
     },
     "sounds.py": {
       "to": "scratch/blender/sounds.py",
@@ -248,25 +270,8 @@
     "rif_placeable"
   ],
   "left_out": {
-    "rif_module_door": "default False (export.py:1046): no module is a door, so a door made in Blender exports as a plain module. Hello places none; M2",
-    "rif_module_door_locked": "default True (builder.py:1615): a door would come out LOCKED. Hello has no door; M2",
-    "rif_module_door_proximity": "default True (builder.py:1617): a door would open by proximity. Hello has no door; M2",
-    "rif_module_door_open": "default False (builder.py:1619): a door would start SHUT. Hello has no door; M2",
-    "rif_module_door_lift": "default False (builder.py:1621): a door would not be a lift door. Hello has no door; M2",
-    "rif_module_door_horizontal": "default False (builder.py:1623): a door would not slide horizontally. Hello has no door; M2",
-    "rif_module_door_open_seconds": "default 1.0 s (builder.py:1627). Hello has no door; M2",
-    "rif_module_door_close_seconds": "default 0.5 s (builder.py:1628). Hello has no door; M2",
-    "rif_module_airduct": "default False (builder.py:726): every module is a plain one, not an airduct. Hello's room is plain; M2",
-    "rif_module_fog": "default False (builder.py:729): no module has fog. Hello's room is plain; M2",
-    "rif_module_sky": "default False (builder.py:728): no module shows the sky. Hello's room is plain; M2",
-    "rif_module_stairs": "default False (builder.py:727): no module is stairs. Hello's room is plain; M2",
-    "rif_module_links": "default () (export.py:1155): no links between modules, so with more rooms Open Inteng's AutoLink would link them. Hello has one room; M2",
     "rif_video_screen": "default False (builder.py:1171, :1292): no object is a video screen. Hello has none; M2",
-    "rif_screen_glow": "defaults False (builder.py:1296) and True (builder.py:1174, Vasquez's Low: a glow light strategy with no PLOBJLIT if it were ever reached). Hello has no screen; M2",
-    "rif_sky_colour": "default (0.0129, 0.0129, 0.0129) (export.py:827): his dark grey sky. Hello's AVPENVIR equals 11-21's bytes (test_scratch_hello_tree test_5)",
-    "rif_stars_in_sky": "default False (export.py:841): no stars. Hello's AVPENVIR equals 11-21's bytes",
-    "rif_marine_jetpack": "default False (export.py:840): the marine has no jetpack. Hello's AVPENVIR equals 11-21's bytes",
-    "rif_predator_grappling_hook": "default False (export.py:839): the predator has no grappling hook. Hello's AVPENVIR equals 11-21's bytes"
+    "rif_screen_glow": "defaults False (builder.py:1296) and True (builder.py:1174, Vasquez's Low: a glow light strategy with no PLOBJLIT if it were ever reached). Hello has no screen; M2"
   },
   "rename": {
     "class_prefix": [

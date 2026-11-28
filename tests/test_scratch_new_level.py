@@ -256,7 +256,9 @@ class NewLevelProof(unittest.TestCase):
         def exported(name):
             with NoWrites() as watch:
                 self.assertEqual(bpy.ops.avp_blender_plugin.scratch_export(filepath=str(PROOF / f"{name}.rif")), {'FINISHED'})
-            self.assertEqual([(kind, Path(path).name) for kind, path, _ in watch.writes], [("open", f"{name}.rif")])
+            # the level is written beside its place and then moved in (Vasquez's NIT on e9d7baa): that one file, and nothing else
+            self.assertEqual([(kind, Path(path).name) for kind, path, _ in watch.writes], [("open", f"{name}.rif.partial")])
+            self.assertFalse((PROOF / f"{name}.rif.partial").exists(), "moved into its place")
             raw = (PROOF / f"{name}.rif").read_bytes()
             ids = [node.identifier for node in walk_tree(read_tree(raw))]
             return raw, ids
