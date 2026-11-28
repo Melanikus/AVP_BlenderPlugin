@@ -10,8 +10,9 @@ our cleared 7bcc8cd from hello-world.py and hello-sp.py). tests/_scratch_hello.p
      for hello_sp, GLOGENDC, the LIGHTSET, AVPENVIR). A chunk the port writes that 11-21's didn't is named on the console, and a
      chunk it doesn't write that 11-21's did fails;
   2. both name the three textures in BMPNAMES;
-  3. OUR importer opens each (with the game's data for its textures) into a module of 8 points and 6 faces, its faces taking the
-     three textures.
+  3. OUR importer opens each (with the game's data for its textures) into one module of the room's 8 points, 10 x 8 x 4 m, its faces
+     covering the room's 304 square metres (our importer splits each four-sided face in two: 12 triangles, 2026-11-28), and taking
+     the three textures.
 RED before the export is wired (2026-11-28: Export From Scratch couldn't run yet).
 
 Run headlessly with -- <game data folder> (only read). It writes only its own proof folder, which it prints:
@@ -40,7 +41,8 @@ spec.loader.exec_module(addon)
 addon.register()
 
 from _scratch_hello import make_hello   # the tests folder, put on the path above
-from avp_blender_plugin.raw_rif import read_tree
+from avp_blender_plugin.raw_rif import read_tree, walk_tree
+from avp_blender_plugin.textures import material_name
 
 REFERENCE = Path(__file__).resolve().parent / "data" / "hello-1121"
 
@@ -99,12 +101,31 @@ class HelloAsOn1121(unittest.TestCase):
             before = set(bpy.data.objects)
             self.assertEqual(bpy.ops.import_scene.avp_blender_plugin(filepath=str(path), game_data=str(DATA)), {'FINISHED'}, path.name)
             meshes = [obj for obj in set(bpy.data.objects) - before if obj.type == 'MESH']
-            rooms = [obj for obj in meshes if len(obj.data.vertices) == 8 and len(obj.data.polygons) == 6]
-            self.assertEqual(len(rooms), 1, f"{path.name}: one module of 8 points and 6 faces ({[o.name for o in meshes]})")
-            used = {rooms[0].data.materials[p.material_index].name for p in rooms[0].data.polygons if rooms[0].data.materials}
+            rooms = [obj for obj in meshes if len(obj.data.vertices) == 8]
+            self.assertEqual(len(rooms), 1, f"{path.name}: one module of 8 points ({[(o.name, len(o.data.vertices)) for o in meshes]})")
+            room = rooms[0]
+            self.assertEqual(sorted(round(d, 3) for d in room.dimensions), [4.0, 8.0, 10.0], f"{path.name}: the room's size")
+            self.assertAlmostEqual(sum(p.area for p in room.data.polygons), 2 * (10 * 8 + 10 * 4 + 8 * 4), places=2, msg=path.name)
+            used = {room.data.materials[p.material_index].name for p in room.data.polygons if room.data.materials}
+            # each texture on a face, by the name our importer gives its material (textures.material_name: long names are cut and
+            # end in a hash of the path, so the name is computed, not searched for); BMPNAMES spells it without "graphics\"
             for slot, name in self.picks.items():
-                stem = Path(name.replace("\\", "/")).stem.lower()
-                self.assertTrue(any(stem in material.lower() for material in used), f"{path.name}: {slot}'s {stem} on a face ({used})")
+                logical = name[len("graphics\\"):] if name.lower().startswith("graphics\\") else name
+                wanted = {material_name(path.stem, spelling) for spelling in (name, logical)}
+                self.assertTrue(wanted & used, f"{path.name}: {slot}'s {name} on a face (wanted one of {wanted}, the faces have {used})")
+
+
+    def test_5_its_light_is_1121s(self):
+        """The ambient (AMBIENCE) and every vertex's baked light (SHPVTINT) byte for byte as 11-21's: the same room, the same 2,000 W
+        lamp 1 m under the ceiling's middle, the same World. The tree can't see a dim level: on 2026-11-28 a World set the wrong way
+        left the ambient at 13/255, with 11-21's at 77/255, in a tree just like 11-21's."""
+        def payloads(raw, ident):
+            return [raw[n.offset + 12:n.offset + n.size] for n in walk_tree(read_tree(raw)) if n.identifier == ident]
+
+        for path, reference in ((self.hello, "hello.rif"), (self.hello_sp, "hello_sp.rif")):
+            made, kept = path.read_bytes(), (REFERENCE / reference).read_bytes()
+            for ident in (b"AMBIENCE", b"SHPVTINT"):
+                self.assertEqual(payloads(made, ident), payloads(kept, ident), f"{path.name}: {ident.decode()} isn't 11-21's")
 
 
 if __name__ == "__main__":
