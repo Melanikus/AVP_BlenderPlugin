@@ -319,26 +319,57 @@ def make(manifest):
                 f"# Renamed (Blender's registered names only): tools/port_manifest.json \"rename\".\n\n")
 
     for src, dst in manifest["copy"].items():
-        out[dst] = header(src) + texts[src]
+        # a data file (his data/sounds.txt) is copied as it is: a header of "#" lines would be part of its data
+        out[dst] = header(src) + texts[src] if dst.endswith(".py") else texts[src]
+    extracted = {}
     for src, spec in manifest.get("extract", {}).items():
         body = extract(src, texts[src], spec, ported_modules)
+        extracted[Path(src).stem] = (src, set(spec.get("names", [])), body)
         out[spec["to"]] = header(src) + rebase_imports(body, spec.get("levels_up", 0), siblings)
+    cross_module_closure(extracted)
     # the class renames: every class of his defined in what's ported whose name starts with the prefix
     prefix, replacement = manifest["rename"]["class_prefix"]
     classes = {}
-    for text in out.values():
-        for node in ast.walk(ast.parse(text)):
-            if isinstance(node, ast.ClassDef) and node.name.startswith(prefix):
-                classes[node.name] = replacement + node.name[len(prefix):]
+    for dst, text in out.items():
+        if dst.endswith(".py"):
+            for node in ast.walk(ast.parse(text)):
+                if isinstance(node, ast.ClassDef) and node.name.startswith(prefix):
+                    classes[node.name] = replacement + node.name[len(prefix):]
     strings = manifest["rename"].get("strings", {})
     prefixes = manifest["rename"].get("string_prefixes", {})
     for dst in out:
         inside(SCRATCH.parent, dst)
         if not dst.startswith("scratch/"):
             raise PortError(f"writes only under scratch/: {dst}")
-        out[dst] = rename(out[dst], classes, strings, prefixes)
-        ast.parse(out[dst], filename=dst)   # what's written is Python
+        if dst.endswith(".py"):
+            out[dst] = rename(out[dst], classes, strings, prefixes)
+            ast.parse(out[dst], filename=dst)   # what's written is Python
     return out
+
+
+def cross_module_closure(extracted):
+    """What one extracted file uses of another extracted beside it must have been extracted there too: `from .sounds import X` and
+    `sounds.X` (after `from . import sounds`). The closure inside one file can't see those, and an attribute call reached code that
+    wasn't meant to come over (Vasquez, 2026-11-28: placeables calls sounds.sound_names, the archive reader)."""
+    for stem, (src, _names, body) in extracted.items():
+        tree = ast.parse(body)
+        aliases = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 1:
+                if node.module in extracted:   # from .sounds import X, Y
+                    for alias in node.names:
+                        if alias.name not in extracted[node.module][1]:
+                            raise PortError(f"{src}:{node.lineno} takes {node.module}.{alias.name}, which isn't extracted from "
+                                            f"{extracted[node.module][0]}")
+                elif node.module is None:      # from . import sounds
+                    for alias in node.names:
+                        if alias.name in extracted:
+                            aliases[alias.asname or alias.name] = alias.name
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id in aliases:
+                sibling = aliases[node.value.id]
+                if node.attr not in extracted[sibling][1]:
+                    raise PortError(f"{src}:{node.lineno} uses {sibling}.{node.attr}, which isn't extracted from {extracted[sibling][0]}")
 
 
 def main(argv):
