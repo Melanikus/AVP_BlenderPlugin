@@ -210,6 +210,37 @@ def function_property_statements(tree, wanted):
     return found
 
 
+def inside_strings(source):
+    """The lines of `source` (counted from 1) that lie inside a string begun on an earlier line: a triple-quoted string, or a string
+    continued with a backslash. Python 3.12+ reads an f-string as tokens of its own (FSTRING_START ... FSTRING_END), so those are
+    paired up too."""
+    inside, begun = set(), []
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        name = tokenize.tok_name.get(token.type, "")
+        if token.type == tokenize.STRING:
+            inside |= set(range(token.start[0] + 1, token.end[0] + 1))
+        elif name.endswith("STRING_START"):
+            begun.append(token.start[0])
+        elif name.endswith("STRING_END"):
+            inside |= set(range(begun.pop() + 1, token.end[0] + 1))
+    return inside
+
+
+def moved_in(lines, node):
+    """His statement `node`, word for word, moved to register_properties()' own indent (4 spaces): a line from inside his function
+    sits deeper, a module-level one sits at 0. A line inside a string that spans lines is kept as it is, since moving it would change
+    the string's text (Vasquez's NIT on 38287c3). And the moved statement must be his statement: Python must read both the same, or
+    the run stops."""
+    source = source_of(lines, node)
+    inside = inside_strings(source)
+    moved = "".join(l if number in inside or not l.strip() else "    " + l[min(node.col_offset, len(l) - len(l.lstrip())):]
+                    for number, l in enumerate(lines_of(source), start=1))
+    check = ast.parse("def register_properties():\n" + moved).body[0].body[0]
+    if ast.dump(check) != ast.dump(node):
+        raise PortError(f"line {node.lineno}: his property line would change in moving it into register_properties()")
+    return moved
+
+
 def registrations(tree):
     """Every `bpy.types.<Type>.<name> = ...` in his file, at module level or inside any function: {name: (Type, line, where)}, where
     is the top-level definition holding it ("module level" outside any)."""
@@ -322,9 +353,7 @@ def extract(name, text, spec, ported_modules):
         out.append("def register_properties():\n    \"\"\"His bpy.types properties, added when the add-on is turned on (his file added them"
                    " at import).\"\"\"\n")
         for _kind, _attr, node in props:
-            # each word for word, moved to this function's own indent (a line from inside his function sits deeper)
-            out.append("".join("    " + l[min(node.col_offset, len(l) - len(l.lstrip())):] if l.strip() else l
-                               for l in lines_of(source_of(lines, node))))
+            out.append(moved_in(lines, node))
         out.append("\n\ndef unregister_properties():\n    \"\"\"Each of them taken away again when the add-on is turned off.\"\"\"\n")
         for kind, attr, _node in props:
             out.append(f"    if hasattr(bpy.types.{kind}, {attr!r}):\n        del bpy.types.{kind}.{attr}\n")
