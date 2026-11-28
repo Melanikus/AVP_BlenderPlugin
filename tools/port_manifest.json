@@ -51,14 +51,18 @@
     "rif/chunks/waypoint.py": "2c61f4da5fd2ea0c5daa2712194e9ab18bf01f0c823984a14c5a24882181bb53",
     "operators.py": "cc2a88f4e01093c823efb80ac3a9422fcc89d68d15ff1ccb8e0ac6016b320a98",
     "placeables.py": "51cea2832bb50ea36a2df8464a9a090c5d6d0d4c28c7931673aad2f80a383c1e",
-    "sounds.py": "57f44108552a75285fb1ab8ae025ada00a4618b08205cb316ce6adcabe22ffc3"
+    "sounds.py": "57f44108552a75285fb1ab8ae025ada00a4618b08205cb316ce6adcabe22ffc3",
+    "data/sounds.txt": "1fc08af7ee1e355d2d46c0480d39fdf969761053209b6e3af163747687c72167",
+    "data/sound_folders.txt": "859ceafeeec97b300f12af709e503d95d0233cd75944e1f441ba14bacd5cff36"
   },
   "patches": [
     "tools/port_patches/01-enum-strings-kept.patch",
-    "tools/port_patches/02-trigger-md5-usedforsecurity.patch"
+    "tools/port_patches/02-trigger-md5-usedforsecurity.patch",
+    "tools/port_patches/03-enum-items-kept.patch",
+    "tools/port_patches/04-port-only-sound-items-shipped.patch"
   ],
   "after_patches": {
-    "placeables.py": "e2e8432ae08091a8cded8aea21009d8fab7268c733d6cdabd87aa335c3c18bd1",
+    "placeables.py": "25e706655db4531089d0a5acfc8c0945539713ca42e79f933939a753500888d3",
     "rif/chunks/trigger.py": "ad55edd00d38878a5d7e62efd2dea3670fd8748642beac7146aca086dd07f851"
   },
   "copy": {
@@ -103,7 +107,9 @@
     "rif/chunks/uv.py": "scratch/rif/chunks/uv.py",
     "rif/chunks/vertex.py": "scratch/rif/chunks/vertex.py",
     "rif/chunks/vnormal.py": "scratch/rif/chunks/vnormal.py",
-    "rif/chunks/waypoint.py": "scratch/rif/chunks/waypoint.py"
+    "rif/chunks/waypoint.py": "scratch/rif/chunks/waypoint.py",
+    "data/sounds.txt": "scratch/blender/data/sounds.txt",
+    "data/sound_folders.txt": "scratch/blender/data/sound_folders.txt"
   },
   "extract": {
     "operators.py": {
@@ -213,7 +219,9 @@
         "_ACCOUTREMENT_ITEMS",
         "_NO_VARIANT_ITEMS",
         "_PICKUP_VARIANT_ITEMS",
-        "_accoutrement_list"
+        "_accoutrement_list",
+        "_kept_items",
+        "_KEPT_ITEMS"
       ],
       "properties": [
         "Object",
@@ -225,28 +233,20 @@
       "to": "scratch/blender/sounds.py",
       "levels_up": 1,
       "names": [
-        "FASTFILE_GLOBS",
-        "ENV_PREFIX",
         "SOUND_DIRECTORY_PROP",
         "NONE_CHOICE",
-        "_index_cache",
-        "game_root",
-        "find_fastfiles",
-        "_wav_length",
-        "_blocks",
-        "_names",
-        "_scan_flat",
-        "_scan_rffl",
-        "index",
         "SHIPPED_LIST",
         "shipped_list",
-        "ordered_names",
-        "folder_names",
-        "sound_names",
+        "SHIPPED_FOLDERS",
+        "folder_list",
         "directory_of"
       ]
     }
   },
+  "registered_by_us": [
+    "rif_light",
+    "rif_placeable"
+  ],
   "rename": {
     "class_prefix": [
       "RIF_",

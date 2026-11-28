@@ -3,16 +3,7 @@
 # GPL-3.0-or-later; his copyright stays as his file states it. Patches: none.
 # Renamed (Blender's registered names only): tools/port_manifest.json "rename".
 
-import struct
 from pathlib import Path
-
-
-# A directory can be pointed at the install root or straight at the fastfiles.
-FASTFILE_GLOBS = ("common.ffl", "*.ffl", "*.FFL")
-
-
-# Retail's own folder prefix inside the library.
-ENV_PREFIX = "sound\\env\\"
 
 
 # Custom property on the scene World, holding the level's sound folder.
@@ -22,153 +13,6 @@ SOUND_DIRECTORY_PROP = "rif_sound_directory"
 # Identifier for the "nothing chosen" entry. Blender drops an enum item
 # whose identifier is empty, so it cannot be the empty string.
 NONE_CHOICE = "__none__"
-
-
-_index_cache = {}
-
-
-def game_root(context):
-    """Return the configured game folder, or None.
-
-    The same preference the texture path uses, so a user who has already pointed
-    the exporter at their install gets sounds with no further setup.
-    """
-    try:
-        preferences = context.preferences.addons[__package__].preferences
-    except (AttributeError, KeyError):
-        return None
-    directory = (preferences.game_directory or "").strip()
-    return directory or None
-
-
-def find_fastfiles(root):
-    """Return every fastfile under `root`, common.ffl first."""
-    if not root:
-        return []
-    base = Path(root)
-    found = []
-    for pattern in FASTFILE_GLOBS:
-        for path in base.rglob(pattern):
-            if path not in found:
-                found.append(path)
-    found.sort(key=lambda p: (p.name.lower() != "common.ffl", p.name.lower()))
-    return found
-
-
-def _wav_length(data, offset, strict=True):
-    """Return the byte length of the WAV at `offset`, or None."""
-    if data[offset:offset + 4] != b"RIFF":
-        return None
-    if data[offset + 8:offset + 12] != b"WAVE":
-        return None
-    declared = struct.unpack_from("<I", data, offset + 4)[0]
-    total = 8 + declared
-    if offset + total > len(data) or total < 44:
-        return None
-    if not strict:
-        return total
-    cursor = offset + 12
-    seen = set()
-    while cursor + 8 <= offset + total:
-        cid = data[cursor:cursor + 4]
-        size = struct.unpack_from("<I", data, cursor + 4)[0]
-        seen.add(cid)
-        cursor += 8 + size + (size & 1)
-    # The walk may land one byte past: an odd-length `data` carries a pad byte
-    # the RIFF size does not count.
-    if cursor - (offset + total) not in (0, 1):
-        return None
-    if b"fmt " not in seen or b"data" not in seen:
-        return None
-    return total
-
-
-def _blocks(data, start, end, strict=True):
-    """Return [(offset, length)] for every WAV in [start, end)."""
-    out = []
-    offset = start
-    while offset < end:
-        offset = data.find(b"RIFF", offset)
-        if offset < 0 or offset >= end:
-            break
-        length = _wav_length(data, offset, strict)
-        if length:
-            out.append((offset, length))
-            offset += length
-        else:
-            offset += 4
-    return out
-
-
-def _names(data, start, end):
-    """Return [(offset, text)] for ASCII runs ending in .wav, in order."""
-    out = []
-    run = None
-    for i in range(start, end):
-        if 32 <= data[i] < 127:
-            if run is None:
-                run = i
-        elif run is not None:
-            text = data[run:i]
-            if text.lower().endswith(b".wav"):
-                out.append((run, text.decode("ascii", "replace")))
-            run = None
-    return out
-
-
-def _scan_flat(data):
-    """Names interleaved with audio."""
-    out = {}
-    for offset, length in _blocks(data, 0, len(data)):
-        end = offset
-        while end > 0 and data[end - 1] == 0:
-            end -= 1
-        if end == offset:
-            continue
-        begin = end
-        while begin > 0 and 32 <= data[begin - 1] < 127:
-            begin -= 1
-        name = data[begin:end].decode("ascii", "replace")
-        if name.lower().endswith(".wav"):
-            out.setdefault(name.lower(), (offset, length))
-    return out
-
-
-def _scan_rffl(data):
-    """Header, name table, then one contiguous block of audio."""
-    data_size = struct.unpack_from("<I", data, 16)[0]
-    split = len(data) - data_size
-    names = _names(data, 28, split)
-    blocks = _blocks(data, split, len(data))
-    if len(blocks) != len(names):
-        relaxed = _blocks(data, split, len(data), strict=False)
-        if len(relaxed) == len(names):
-            blocks = relaxed
-    if len(blocks) != len(names):
-        return {}
-    out = {}
-    for (_at, name), (offset, length) in zip(names, blocks):
-        out.setdefault(name.lower(), (offset, length))
-    return out
-
-
-def index(root):
-    """Return {name: (fastfile, offset, length)} for the whole library.
-
-    Cached per root: the scan reads around 20 MB across 109 files, and the panel
-    asks for the list on every redraw.
-    """
-    key = str(root)
-    if key in _index_cache:
-        return _index_cache[key]
-    out = {}
-    for path in find_fastfiles(root):
-        data = path.read_bytes()
-        found = _scan_rffl(data) if data[:4] == b"RFFL" else _scan_flat(data)
-        for name, (offset, length) in found.items():
-            out.setdefault(name, (path, offset, length))
-    _index_cache[key] = out
-    return out
 
 
 SHIPPED_LIST = Path(__file__).resolve().parent / "data" / "sounds.txt"
@@ -193,92 +37,26 @@ def shipped_list():
     return out or None
 
 
-def ordered_names(root, usage=None):
-    """Return [(name, retail_count)] in the order to offer them.
+SHIPPED_FOLDERS = Path(__file__).resolve().parent / "data" / "sound_folders.txt"
 
-    The shipped list is used when present. Otherwise the order is computed, and
-    the rule is, in order:
 
-    1. the `env` catalogue -- retail's per-level ambience, where nearly every
-       placed sound comes from -- before anything else;
-    2. within a group, by how often retail places it, descending;
-    3. then alphabetically, so the order is stable between runs.
+def folder_list():
+    """Return [(folder, sound count)] from the shipped table, most stocked first.
+
+    Only the env catalogue: those are the folders retail uses, and the other
+    half of the library (`mission pack env`) is addressed differently in the
+    shipping data.
     """
-    # Returns (name, count) pairs; the count is for ordering only. Callers that
-    # just want the list should use `sound_names`.
-    table = shipped_list()
-    if table is not None and usage is None:
-        return table
-
-    usage = usage if usage is not None else {}
-    # One entry per file name, not per path: the folder is chosen once for the
-    # level by SOUNDDIR, so offering `ambie12.wav` six times would ask the artist
-    # to pick something that makes no difference.
-    index_now = index(root)
-    names = sorted({name.rsplit("\\", 1)[-1] for name in index_now})
-    env = ENV_PREFIX.replace("/", "\\")
-
-    def used(name):
-        """How often retail places this sound, summed over every folder."""
-        return usage.get(name, 0)
-
-    def in_env(name):
-        """Whether any folder holding this file is part of the env catalogue."""
-        for path in index_now:
-            if path.rsplit("\\", 1)[-1] == name and path.startswith(env):
-                return True
-        return False
-
-    env_names = {n for n in names if in_env(n)}
-
-    def key(name):
-        """Sort key: env first, then usage, then name."""
-        return (0 if name in env_names else 1, -used(name), name)
-
-    return [(name, used(name)) for name in sorted(names, key=key)]
-
-
-def folder_names(root, directory):
-    """Return the file names inside one `Sound Directory`, or None.
-
-    The library stores paths like `sound\\env\\temple\\ambie1.wav`, and the
-    level's Sound Directory is the folder under `sound`. Narrowing to it is what
-    keeps the panel honest: a name from another folder cannot resolve for this
-    level, so offering it would only invite a silent failure.
-    """
-    if not directory:
-        return None
-    prefix = ("sound\\" + directory.strip("\\/").replace("/", "\\")
-              + "\\").lower()
-    out = []
-    for path in index(root):
-        if path.lower().startswith(prefix):
-            name = path.rsplit("\\", 1)[-1]
-            if name not in out:
-                out.append(name)
-    return sorted(out)
-
-
-def sound_names(root, directory=None):
-    """Return the sound names in offer order, without the usage counts.
-
-    With a `directory` the list is narrowed to that folder. Without one the
-    whole library is offered, which is what a level that has not chosen a folder
-    yet needs in order to show that sounds exist at all.
-
-    The counts exist to decide the order -- most used first, so the common
-    choice is near the top -- and not to be read. The panel wants names, and
-    Blender filters the list by typing against the label, so a count in the
-    label would also be matched against and would only get in the way.
-    """
-    ordered = ordered_names(root)
-    if directory:
-        allowed = folder_names(root, directory)
-        if allowed:
-            keep = set(allowed)
-            return [name for name, _count in ordered if name in keep]
+    if not SHIPPED_FOLDERS.exists():
         return []
-    return [name for name, _count in ordered]
+    out = []
+    for line in SHIPPED_FOLDERS.read_text(encoding="utf-8").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        name, _, count = line.partition("\t")
+        if name:
+            out.append((name, int(count) if count.isdigit() else 0))
+    return out
 
 
 def directory_of(context):

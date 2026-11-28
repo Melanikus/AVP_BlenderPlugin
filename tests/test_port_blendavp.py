@@ -141,6 +141,33 @@ class Extraction(unittest.TestCase):
         self.assertNotIn("\nbpy.types.Object.rif_flag", out)   # never at module level
 
 
+class RegisteredProperties(unittest.TestCase):
+    """Each of his registered properties that extracted code reads must come over (Frost, 2026-11-28: his door and module properties
+    are registered inside a function, so the port missed them, and every door would have exported shut)."""
+
+    HIS = ("import bpy\n\n"
+           "def register_doors():\n    bpy.types.Object.rif_door_open = bpy.props.BoolProperty()\n\n"
+           "bpy.types.Object.rif_kind = bpy.props.StringProperty()\n\n"
+           "def collect(obj):\n    return obj.rif_door_open, getattr(obj, 'rif_kind', '')\n")
+
+    def test_a_read_of_one_a_function_registers_stops(self):
+        with self.assertRaises(port.PortError) as raised:
+            port.extract("his.py", self.HIS, {"names": ["collect"], "properties": ["Object"]}, [])
+        self.assertIn("rif_door_open", str(raised.exception))
+        self.assertIn("register_doors", str(raised.exception))
+
+    def test_a_read_of_a_module_level_one_needs_properties(self):
+        with self.assertRaises(port.PortError) as raised:
+            port.extract("his.py", self.HIS, {"names": ["collect", "register_doors"]}, [])
+        self.assertIn("rif_kind", str(raised.exception))
+
+    def test_passes_when_the_function_comes_over(self):
+        port.extract("his.py", self.HIS, {"names": ["collect", "register_doors"], "properties": ["Object"]}, [])
+
+    def test_passes_when_our_code_registers_it(self):
+        port.extract("his.py", self.HIS, {"names": ["collect"], "properties": ["Object"]}, [], ours=["rif_door_open"])
+
+
 class AcrossTheExtractedFiles(unittest.TestCase):
     """What one extracted file uses of another must be extracted there too (Vasquez, 2026-11-28: placeables calls sounds.sound_names,
     the archive reader that was meant to stay out; a closure inside one file can't see an attribute call)."""

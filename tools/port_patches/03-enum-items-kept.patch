@@ -1,0 +1,120 @@
+From 584a4cc23e0638dd52533762a3fd59fbb10a761b Mon Sep 17 00:00:00 2001
+From: Melanikus <78985790+Melanikus@users.noreply.github.com>
+Date: Sat, 28 Nov 2026 15:36:51 -0300
+Subject: [PATCH] Four more dynamic EnumProperty item lists keep their strings
+ alive: one content-keyed keeper, _kept_items
+
+Blender's own bpy.props.EnumProperty documentation: with items given as a
+function, "Python must keep a reference to the strings returned by the
+function or Blender will misbehave or even crash". pickup_subtype_items,
+_patrol_items, _sound_folder_items and _sound_items now hand back every list
+through _kept_items: keyed by the list's own content, it gives the same list
+back for the same content and keeps each distinct list (and so its strings)
+for the add-on's life. A list follows what the artist made (route names, the
+shipped tables), so the keeper grows only as far as those change in a session.
+The entries are exactly as before. tests/test_enum_strings_kept.py: 51 of 51
+(7 failed on the red commit; a mutation that keeps nothing fails the same 7).
+
+Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md, the correction of 2026-11-28 (four more callbacks of MEDIUM 1's kind)
+Upstream-file: placeables.py sha256 e2e8432ae08091a8cded8aea21009d8fab7268c733d6cdabd87aa335c3c18bd1 (after patch 01)
+Reviewed-by: Drake
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ placeables.py | 43 ++++++++++++++++++++++++++++++++-----------
+ 1 file changed, 32 insertions(+), 11 deletions(-)
+
+diff --git a/placeables.py b/placeables.py
+index 42a7455..21f68d4 100644
+--- a/placeables.py
++++ b/placeables.py
+@@ -2308,11 +2308,30 @@ PICKUP_CLEARANCES = (
+ )
+ 
+ 
++#: Every list an `items` callback below hands Blender, each kept for the
++#: add-on's life, for the reason `_PICKUP_VARIANT_ITEMS` gives: Blender must be
++#: given strings that Python keeps. Keyed by the list's own content, so the same
++#: content always gets the very same list back. Each distinct list is stored
++#: once: a list follows what the artist made (route names, the shipped tables),
++#: so this grows only as far as those change in one session.
++_KEPT_ITEMS = {}
++
++
++def _kept_items(items):
++    """Return a list equal to `items` that lives as long as the add-on."""
++    key = tuple(tuple(item) for item in items)
++    kept = _KEPT_ITEMS.get(key)
++    if kept is None:
++        kept = list(key)
++        _KEPT_ITEMS[key] = kept
++    return kept
++
++
+ def pickup_subtype_items(self, context):
+     """Return the subtype list for the kind this object is.
+ 
+     Blender calls this on every draw, so the list follows the Kind without
+-    anything having to be reset by hand.
++    anything having to be reset by hand. The list is kept (`_kept_items`).
+     """
+     kind = str(getattr(self, "rif_pickup_kind", "2"))
+ 
+@@ -2324,9 +2343,10 @@ def pickup_subtype_items(self, context):
+         names = PICKUP_CLEARANCES
+     else:
+         # The kind has nothing to choose between.
+-        return [("0", "- none -", "This kind has one variant")]
++        return _kept_items([("0", "- none -", "This kind has one variant")])
+ 
+-    return [(str(index), name, "") for index, name in enumerate(names)]
++    return _kept_items((str(index), name, "")
++                       for index, name in enumerate(names))
+ 
+ # ---- object type ----------------------------------------------------------
+ # The one switch that decides which path the engine takes. It is authoritative:
+@@ -2827,7 +2847,8 @@ def _patrol_items(_self, context):
+     for obj in sorted(context.scene.objects, key=lambda o: o.name):
+         if obj.get(PLACEABLE_PROP) == KIND_PATROL_PATH:
+             entries.append((obj.name, obj.name, "Walk this route"))
+-    return entries
++    # Kept: in Blender each `obj.name` is a new string at every access
++    return _kept_items(entries)
+ 
+ 
+ def _sound_folder_items(_self, context):
+@@ -2846,9 +2867,9 @@ def _sound_folder_items(_self, context):
+     if not folders:
+         # No shipped table: the empty entry alone, rather than a folder name
+         # that may not exist on this install.
+-        return entries
++        return _kept_items(entries)
+     entries.extend((name, name, f"{count} sounds") for name, count in folders)
+-    return entries
++    return _kept_items(entries)
+ 
+ 
+ def _sound_items(_self, context):
+@@ -2866,14 +2887,14 @@ def _sound_items(_self, context):
+     entries = [(sounds.NONE_CHOICE, "(none)", "No sound chosen yet")]
+     root = sounds.game_root(context)
+     if not root:
+-        return entries + [(sounds.NONE_CHOICE,
+-                       "(set the game directory in preferences)", "")]
++        return _kept_items(entries + [(sounds.NONE_CHOICE,
++                       "(set the game directory in preferences)", "")])
+     names = sounds.sound_names(root, sounds.directory_of(context))
+     if not names:
+-        return entries + [(sounds.NONE_CHOICE,
+-                       "(set Sound Directory for this scene)", "")]
++        return _kept_items(entries + [(sounds.NONE_CHOICE,
++                       "(set Sound Directory for this scene)", "")])
+     entries.extend((name, name, f"Play {name}") for name in names)
+-    return entries
++    return _kept_items(entries)
+ 
+ 
+ def _warn_shape(operator, spec, reason):
+-- 
+2.56.0.windows.4
+

@@ -4,3 +4,4 @@
 tools/port_patches/*.patch -text
 tools/port_manifest.json text eol=lf
 scratch/** text eol=lf
+*.rif binary

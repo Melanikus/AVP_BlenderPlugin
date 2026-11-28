@@ -20,4 +20,5 @@ line is ever written to. When two run at once, give each its own copy of the gam
   blender -b --factory-startup --python-exit-code 1 --python tests/test_whole_shape_round_trip.py -- <game data> --levels Genshd1 Derelict Invasion kens-co-op
   blender -b --factory-startup --python-exit-code 1 --python tests/test_texture_any_face.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_new_level.py -- <game data>
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_hello_tree.py -- <game data>
   blender -b <a COPY of the owner's kens_co_op .blend> -Y --python-exit-code 1 --python tests/test_his_kens_pick.py
