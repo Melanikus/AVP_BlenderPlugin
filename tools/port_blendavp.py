@@ -184,6 +184,32 @@ def property_statements(tree, types):
     return found
 
 
+def function_property_statements(tree, wanted):
+    """The `bpy.types.<Type>.<name> = ...` lines named in `wanted` ({his function: [property names]}), each a DIRECT statement of
+    that function's body, word for word: [(Type, name, node)]. M2-1 (Dietrich's design, 2026-11-28): his door and module properties
+    are set inside register_placeables(), so they're taken from there by name, never rewritten by our own register. A name the
+    function doesn't set, or sets only inside an if or a loop (which hangs on code that doesn't come over), stops the run."""
+    functions = {node.name: node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+    found = []
+    for function, names in wanted.items():
+        if function not in functions:
+            raise PortError(f"properties_from: his file has no function {function}")
+        direct = {}
+        for node in functions[function].body:
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target = node.targets[0]
+                if (isinstance(target, ast.Attribute) and isinstance(target.value, ast.Attribute)
+                        and isinstance(target.value.value, ast.Attribute) and target.value.value.attr == "types"
+                        and isinstance(target.value.value.value, ast.Name) and target.value.value.value.id == "bpy"):
+                    direct[target.attr] = (target.value.attr, target.attr, node)
+        missing = [name for name in names if name not in direct]
+        if missing:
+            raise PortError(f"properties_from: his {function} doesn't set {', '.join(missing)} as a statement of its own "
+                            f"(not set at all, or only inside an if or a loop)")
+        found += [direct[name] for name in names]
+    return found
+
+
 def registrations(tree):
     """Every `bpy.types.<Type>.<name> = ...` in his file, at module level or inside any function: {name: (Type, line, where)}, where
     is the top-level definition holding it ("module level" outside any)."""
@@ -238,6 +264,7 @@ def property_closure(texts, extract_specs, copied, outputs, ours, left_out):
     for src, spec in extract_specs.items():
         tree = ast.parse(texts[src], filename=src)
         ported |= {attr for _kind, attr, _node in property_statements(tree, spec.get("properties", []))}
+        ported |= {attr for _kind, attr, _node in function_property_statements(tree, spec.get("properties_from", {}))}
         wanted = set(spec.get("names", []))
         ported |= {attr for attr, (_kind, _line, where) in registrations(tree).items() if where in wanted}
     for src in copied:
@@ -269,6 +296,7 @@ def extract(name, text, spec, ported_modules):
         if any(defined.get(n) is node for n in wanted) and node not in nodes:
             nodes.append(node)
     props = property_statements(tree, spec.get("properties", []))
+    props += function_property_statements(tree, spec.get("properties_from", {}))
     used = set()
     for node in nodes + [p[2] for p in props]:
         used |= used_names(node)
@@ -294,7 +322,9 @@ def extract(name, text, spec, ported_modules):
         out.append("def register_properties():\n    \"\"\"His bpy.types properties, added when the add-on is turned on (his file added them"
                    " at import).\"\"\"\n")
         for _kind, _attr, node in props:
-            out.append("".join("    " + l if l.strip() else l for l in lines_of(source_of(lines, node))))
+            # each word for word, moved to this function's own indent (a line from inside his function sits deeper)
+            out.append("".join("    " + l[min(node.col_offset, len(l) - len(l.lstrip())):] if l.strip() else l
+                               for l in lines_of(source_of(lines, node))))
         out.append("\n\ndef unregister_properties():\n    \"\"\"Each of them taken away again when the add-on is turned off.\"\"\"\n")
         for kind, attr, _node in props:
             out.append(f"    if hasattr(bpy.types.{kind}, {attr!r}):\n        del bpy.types.{kind}.{attr}\n")

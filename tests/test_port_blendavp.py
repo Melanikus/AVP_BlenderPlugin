@@ -141,6 +141,52 @@ class Extraction(unittest.TestCase):
         self.assertNotIn("\nbpy.types.Object.rif_flag", out)   # never at module level
 
 
+class PropertiesFromAFunction(unittest.TestCase):
+    """M2-1 (Dietrich's design, 2026-11-28): his door and module properties are set inside register_placeables(), so they're taken
+    from there by name, word for word, into register_properties(), never rewritten by our own register."""
+
+    HIS = ("import bpy\n\n"
+           "def _door_changed(self, context):\n    pass\n\n"
+           "def register_doors():\n"
+           "    for cls in ():\n        bpy.utils.register_class(cls)\n"
+           "    bpy.types.Object.rif_door_open = bpy.props.BoolProperty(\n        name='Open', update=_door_changed)\n"
+           "    bpy.types.Object.rif_door_seconds = bpy.props.FloatProperty(default=1.0)\n"
+           "    if True:\n        bpy.types.Object.rif_door_nested = bpy.props.BoolProperty()\n\n"
+           "def collect(obj):\n    return obj.rif_door_open\n")
+
+    def test_takes_the_named_lines_word_for_word(self):
+        out = port.extract("his.py", self.HIS, {"names": ["collect", "_door_changed"],
+                                                "properties_from": {"register_doors": ["rif_door_open", "rif_door_seconds"]}}, [])
+        self.assertIn("def register_properties():", out)
+        self.assertIn("    bpy.types.Object.rif_door_open = bpy.props.BoolProperty(\n        name='Open', update=_door_changed)", out)
+        self.assertIn("    bpy.types.Object.rif_door_seconds = bpy.props.FloatProperty(default=1.0)", out)
+        self.assertIn("del bpy.types.Object.rif_door_open", out)
+        self.assertNotIn("def register_doors", out)   # only the named lines, never the function
+        self.assertNotIn("register_class", out)
+
+    def test_a_name_the_function_does_not_set_stops(self):
+        with self.assertRaises(port.PortError) as raised:
+            port.extract("his.py", self.HIS, {"names": ["collect"], "properties_from": {"register_doors": ["rif_door_shut"]}}, [])
+        self.assertIn("rif_door_shut", str(raised.exception))
+
+    def test_a_nested_one_stops(self):
+        # only a direct statement of the function: one inside an if or a loop depends on code that doesn't come over
+        with self.assertRaises(port.PortError) as raised:
+            port.extract("his.py", self.HIS, {"names": ["collect"], "properties_from": {"register_doors": ["rif_door_nested"]}}, [])
+        self.assertIn("rif_door_nested", str(raised.exception))
+
+    def test_what_the_lines_use_must_come_over(self):
+        with self.assertRaises(port.PortError) as raised:   # update=_door_changed, not extracted
+            port.extract("his.py", self.HIS, {"names": ["collect"], "properties_from": {"register_doors": ["rif_door_open"]}}, [])
+        self.assertIn("_door_changed", str(raised.exception))
+
+    def test_the_global_closure_counts_them_as_ported(self):
+        texts = {"his.py": self.HIS}
+        specs = {"his.py": {"names": ["collect", "_door_changed"], "properties_from": {"register_doors": ["rif_door_open"]}}}
+        port.property_closure(texts, specs, [], {"scratch/blender/his.py": ("his.py", "def collect(obj):\n    return obj.rif_door_open\n")},
+                              [], {})
+
+
 class RegisteredProperties(unittest.TestCase):
     """Each of his registered properties the port's code reads must come over, ACROSS files (Frost, 2026-11-28: his door properties
     are registered inside a function of placeables.py; Vasquez's MUST: they're read in rif/builder.py, copied whole, which a per-file
