@@ -27,12 +27,12 @@ How the two meet:
 import os
 import re
 
-import bmesh
 import bpy
 from bpy_extras.io_utils import ExportHelper
 
 from ..materials import _new_principled
 from ..memory_textures import MemoryTextures
+from . import geometry
 from .blender import export as _his
 from .blender import placeables as _his_placeables
 from .rif import lighting as _his_lighting
@@ -44,9 +44,12 @@ STEAM_AVP = r"C:\Program Files (x86)\Steam\steamapps\common\Aliens versus Predat
 # What each object we place is, kept on the object (an ID property), so the panel and the checks know it without guessing
 KIND = "avp_scratch_kind"
 ROOM, PLAYER_START, MP_START, GENERATOR = "ROOM", "PLAYER_START", "MP_START", "GLOBAL_GENERATOR"
+CORRIDOR, DOOR, DOOR_LEAF = "CORRIDOR", "DOOR", "DOOR_LEAF"   # milestone 2 (M2-2, M2-3)
 
-# The room's three material slots, in slot order
+# The material slots, in slot order: a room's and a corridor's three (scratch/geometry.py FLOOR, WALL, CEILING), a door's one
 SLOTS = (("FLOOR", "Floor"), ("WALLS", "Walls"), ("CEILING", "Ceiling"))
+DOOR_SLOTS = (("DOOR", "Door"),)
+SLOTS_OF = {ROOM: SLOTS, CORRIDOR: SLOTS, DOOR: DOOR_SLOTS}
 
 # The material property AdiJager's writer reads for a slot's texture (his rif/texture_library.py RIM_PATH_PROP)
 RIM_PATH = "RIM_PATH"
@@ -89,8 +92,17 @@ def _his_schema(obj, kind):
     """Give an object AdiJager's own properties, as his own Add > AvP entries set them (his placeables.py _make_operator, :3001-3260
     at e637f19), so his collectors find it when exporting. A room is geometry, not a placeable: it's a module by its object type.
     The single-player start also carries his older marker, which is what his _resolve_player_start looks for."""
-    if kind == ROOM:
+    if kind in (ROOM, CORRIDOR):
         obj.rif_object_type = 'MODULE'
+        return
+    if kind == DOOR:
+        # his Door (placeables.py "module_door": a module with rif_module_door and rif_module_door_open on). Those two are registered
+        # inside his register_placeables(), which the port brings in with Drake's M2-1; until it does, the door is a plain module, and
+        # the panel says so (door_settings_ready)
+        obj.rif_object_type = 'MODULE'
+        if door_settings_ready():
+            obj.rif_module_door = True
+            obj.rif_module_door_open = True
         return
     his = _HIS_KIND[kind]
     obj[_his_placeables.PLACEABLE_PROP] = his
@@ -102,8 +114,24 @@ def _his_schema(obj, kind):
         obj.rif_placeable.race_alien = False   # his preset: Marine + Predator, the commonest in retail
 
 
+# His door's settings the N panel shows, in his names (his builder.py _build_door_strategy reads each, with a default)
+DOOR_SETTINGS = ("rif_module_door_open", "rif_module_door_locked", "rif_module_door_proximity", "rif_module_door_open_seconds",
+                 "rif_module_door_close_seconds")
+
+
+def door_settings_ready():
+    """Whether his door's settings are registered: they come with his register_placeables() lines, through the port (Drake's M2-1)."""
+    return all(hasattr(bpy.types.Object, name) for name in ("rif_module_door",) + DOOR_SETTINGS)
+
+
+def _shell_kind(obj):
+    """ROOM, CORRIDOR or DOOR for a shell we placed (one with texture slots), else None."""
+    kind = obj.get(KIND) if obj is not None else None
+    return kind if kind in SLOTS_OF else None
+
+
 def _rooms_kind(obj):
-    return obj is not None and obj.get(KIND) == ROOM
+    return _shell_kind(obj) in (ROOM, CORRIDOR)
 
 
 # --------------------------------------------------------------------------------------------------------------------------------
@@ -122,6 +150,7 @@ class AVP_SCRATCH_LevelSettings(bpy.types.PropertyGroup):
     floor: bpy.props.StringProperty(name="Floor", description="The floor's game texture")
     walls: bpy.props.StringProperty(name="Walls", description="The walls' game texture")
     ceiling: bpy.props.StringProperty(name="Ceiling", description="The ceiling's game texture")
+    door: bpy.props.StringProperty(name="Door", description="The door's game texture (its slab and its leaf share it)")
 
 
 # --------------------------------------------------------------------------------------------------------------------------------
@@ -157,32 +186,48 @@ class AVP_SCRATCH_OT_load_textures(bpy.types.Operator):
         return {'FINISHED'}
 
 
-def _new_room_mesh(name, width, depth, height):
-    """A box of the size asked, its floor at z 0, its faces turned inward, each face UV-mapped to the whole texture, and each
-    face's material slot set by where it faces: up (the floor), down (the ceiling), else a wall."""
-    bm = bmesh.new()
-    try:
-        bmesh.ops.create_cube(bm, size=1.0)
-        for vert in bm.verts:
-            vert.co.x *= width
-            vert.co.y *= depth
-            vert.co.z = (vert.co.z + 0.5) * height
-        bmesh.ops.reverse_faces(bm, faces=bm.faces[:])
-        bm.normal_update()
-        uv = bm.loops.layers.uv.new("UVMap")
-        for face in bm.faces:
-            face.material_index = 0 if face.normal.z > 0.5 else (2 if face.normal.z < -0.5 else 1)
-            for loop, corner in zip(face.loops, ((0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0))):
-                loop[uv].uv = corner
-        mesh = bpy.data.meshes.new(name)
-        bm.to_mesh(mesh)
-    finally:
-        bm.free()
+def _mesh_from(name, shape):
+    """A Blender mesh from scratch/geometry.py's (verts, faces, slots, uvs): each face's slot and its corners' UVs as made there."""
+    verts, faces, slots, uvs = shape
+    mesh = bpy.data.meshes.new(name)
+    mesh.from_pydata([tuple(v) for v in verts], [], [tuple(f) for f in faces])
+    layer = mesh.uv_layers.new(name="UVMap")
+    for polygon, slot, corner_uvs in zip(mesh.polygons, slots, uvs):
+        polygon.material_index = slot
+        for loop_index, uv in zip(polygon.loop_indices, corner_uvs):
+            layer.data[loop_index].uv = uv
+    mesh.update()
     return mesh
 
 
+def _place_shell(context, name, kind, shape):
+    """A placed room, corridor or door slab: its mesh, its slots' materials (each its own, so each takes its own texture), at the
+    cursor, his properties on it, selected."""
+    mesh = _mesh_from(name, shape)
+    obj = bpy.data.objects.new(name, mesh)
+    for _, label in SLOTS_OF[kind]:
+        material = bpy.data.materials.new(f"{obj.name} {label}")
+        _new_principled(material)
+        mesh.materials.append(material)
+    obj.location = context.scene.cursor.location
+    obj[KIND] = kind
+    _his_schema(obj, kind)
+    context.collection.objects.link(obj)
+    for other in context.selected_objects:
+        other.select_set(False)
+    obj.select_set(True)
+    context.view_layer.objects.active = obj
+    return obj
+
+
+_WALL_ITEMS = [("PX", "+X", "The wall at +X"), ("NX", "-X", "The wall at -X"), ("PY", "+Y", "The wall at +Y"),
+               ("NY", "-Y", "The wall at -Y")]
+_AXIS_ITEMS = [("X", "X", "Along X"), ("Y", "Y", "Along Y")]
+
+
 class AVP_SCRATCH_OT_place_room(bpy.types.Operator):
-    """Add a room: a box module you stand inside, with Floor, Walls and Ceiling slots for the game's textures"""
+    """Add a room: a box module you stand inside, with Floor, Walls and Ceiling slots for the game's textures, and doorways in
+    the walls you choose (a hole the next room or a corridor joins, face to face)"""
     bl_idname = "avp_blender_plugin.scratch_place_room"
     bl_label = "Place Room"
     bl_options = {'REGISTER', 'UNDO'}
@@ -190,36 +235,87 @@ class AVP_SCRATCH_OT_place_room(bpy.types.Operator):
     width: bpy.props.FloatProperty(name="Width", default=10.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
     depth: bpy.props.FloatProperty(name="Depth", default=8.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
     height: bpy.props.FloatProperty(name="Height", default=4.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    doorways: bpy.props.EnumProperty(name="Doorways", items=_WALL_ITEMS, options={'ENUM_FLAG'}, default=set(),
+                                     description="The walls with a doorway in them")
+    doorway_width: bpy.props.FloatProperty(name="Doorway width", default=2.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    doorway_height: bpy.props.FloatProperty(name="Doorway height", default=3.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    doorway_offset: bpy.props.FloatProperty(name="Doorway offset", default=0.0, min=-ROOM_SIZE_MAX, max=ROOM_SIZE_MAX, unit='LENGTH',
+                                            description="How far the doorway's middle is from its wall's middle")
 
     def execute(self, context):
-        mesh = _new_room_mesh("Room", self.width, self.depth, self.height)
-        obj = bpy.data.objects.new("Room", mesh)
-        for _, label in SLOTS:
-            material = bpy.data.materials.new(f"{obj.name} {label}")
-            _new_principled(material)
-            mesh.materials.append(material)
-        obj.location = context.scene.cursor.location
-        obj[KIND] = ROOM
-        _his_schema(obj, ROOM)
-        context.collection.objects.link(obj)
-        for other in context.selected_objects:
-            other.select_set(False)
-        obj.select_set(True)
-        context.view_layer.objects.active = obj
+        try:
+            holes = [geometry.doorway(wall, self.doorway_width, self.doorway_height, self.doorway_offset,
+                                      self.width, self.depth, self.height) for wall in sorted(self.doorways)]
+            shape = geometry.room(self.width, self.depth, self.height, holes)
+        except geometry.ShapeRefused as why:
+            self.report({'ERROR'}, f"This room can't be made: {why}")
+            return {'CANCELLED'}
+        _place_shell(context, "Room", ROOM, shape)
+        return {'FINISHED'}
+
+
+class AVP_SCRATCH_OT_place_corridor(bpy.types.Operator):
+    """Add a corridor: a module you walk through, its two ends open whole, to join two rooms' doorways face to face"""
+    bl_idname = "avp_blender_plugin.scratch_place_corridor"
+    bl_label = "Place Corridor"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    length: bpy.props.FloatProperty(name="Length", default=6.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    width: bpy.props.FloatProperty(name="Width", default=2.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    height: bpy.props.FloatProperty(name="Height", default=3.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    along: bpy.props.EnumProperty(name="Along", items=_AXIS_ITEMS, default="X")
+
+    def execute(self, context):
+        try:
+            shape = geometry.corridor(self.length, self.width, self.height, self.along)
+        except geometry.ShapeRefused as why:
+            self.report({'ERROR'}, f"This corridor can't be made: {why}")
+            return {'CANCELLED'}
+        _place_shell(context, "Corridor", CORRIDOR, shape)
+        return {'FINISHED'}
+
+
+class AVP_SCRATCH_OT_place_door(bpy.types.Operator):
+    """Add a door: a solid slab module in a doorway, and its leaf, the same slab raised by its height, which is where the door goes
+    when it opens (the game blends the two shapes corner for corner, so the leaf is made from the very same mesh)"""
+    bl_idname = "avp_blender_plugin.scratch_place_door"
+    bl_label = "Place Door"
+    bl_options = {'REGISTER', 'UNDO'}
+
+    thickness: bpy.props.FloatProperty(name="Thickness", default=2.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    width: bpy.props.FloatProperty(name="Width", default=2.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    height: bpy.props.FloatProperty(name="Height", default=3.0, min=ROOM_SIZE_MIN, max=ROOM_SIZE_MAX, unit='LENGTH')
+    along: bpy.props.EnumProperty(name="Through", items=_AXIS_ITEMS, default="X",
+                                  description="The way through the door: its thickness goes along it")
+
+    def execute(self, context):
+        try:
+            shape = geometry.slab(self.thickness, self.width, self.height, self.along)
+        except geometry.ShapeRefused as why:
+            self.report({'ERROR'}, f"This door can't be made: {why}")
+            return {'CANCELLED'}
+        door = _place_shell(context, "Door", DOOR, shape)
+        # the leaf: a copy of the slab's mesh (the same corners, in the same order, and the same materials), as a child of the door,
+        # raised by its height; his exporter writes it into the door's shape as SHPMORPH > SUBSHAPE (his builder.py :961)
+        leaf = bpy.data.objects.new(f"{door.name} leaf", door.data.copy())
+        leaf.parent = door
+        leaf.location = (0.0, 0.0, self.height)
+        leaf[KIND] = DOOR_LEAF
+        context.collection.objects.link(leaf)
         return {'FINISHED'}
 
 
 class AVP_SCRATCH_OT_set_texture(bpy.types.Operator):
-    """Give the active room's slot the game texture chosen above it"""
+    """Give the active room's, corridor's or door's slot the game texture chosen above it"""
     bl_idname = "avp_blender_plugin.scratch_set_texture"
     bl_label = "Set"
     bl_options = {'REGISTER', 'UNDO'}
 
-    slot: bpy.props.EnumProperty(items=[(key, label, "") for key, label in SLOTS])
+    slot: bpy.props.EnumProperty(items=[(key, label, "") for key, label in SLOTS + DOOR_SLOTS])
 
     @classmethod
     def poll(cls, context):
-        return _rooms_kind(context.active_object)
+        return _shell_kind(context.active_object) is not None
 
     def execute(self, context):
         settings = context.scene.avp_scratch
@@ -237,10 +333,14 @@ class AVP_SCRATCH_OT_set_texture(bpy.types.Operator):
         except (OSError, ValueError) as error:
             self.report({'ERROR'}, f"That texture can't be read: {error}")
             return {'CANCELLED'}
-        index = [key for key, _ in SLOTS].index(self.slot)
+        slots = [key for key, _ in SLOTS_OF[_shell_kind(context.active_object)]]
+        if self.slot not in slots:
+            self.report({'ERROR'}, f"A {_shell_kind(context.active_object).lower()} has no {self.slot.lower()} slot")
+            return {'CANCELLED'}
+        index = slots.index(self.slot)
         materials = context.active_object.data.materials
         if index >= len(materials) or materials[index] is None:
-            self.report({'ERROR'}, f"This room has no {self.slot.lower()} slot any more: place a new room")
+            self.report({'ERROR'}, f"This one has no {self.slot.lower()} slot any more: place a new one")
             return {'CANCELLED'}
         material = materials[index]
         nodes, links, bsdf = _new_principled(material)
@@ -425,10 +525,18 @@ class AVP_SCRATCH_OT_export(bpy.types.Operator, ExportHelper):
         data = export_level(self, context, stem)
         if data is None:
             return {'CANCELLED'}
+        # written beside it first, then put in its place in one step, so a write that fails halfway never leaves half a level where
+        # the old one was (Vasquez's NIT on e9d7baa; ExportHelper's check_existing already asks before a level is replaced)
+        partial = self.filepath + ".partial"
         try:
-            with open(self.filepath, "wb") as handle:
+            with open(partial, "wb") as handle:
                 handle.write(data)
+            os.replace(partial, self.filepath)
         except OSError as error:
+            try:
+                os.remove(partial)
+            except OSError:
+                pass
             self.report({'ERROR'}, f"The level can't be written: {error}")
             return {'CANCELLED'}
         self.report({'INFO'}, f"{stem}.rif written ({len(data)} bytes)")
@@ -439,7 +547,8 @@ class AVP_SCRATCH_OT_export(bpy.types.Operator, ExportHelper):
 # The N panel's section and the Add menu
 # --------------------------------------------------------------------------------------------------------------------------------
 
-PLACE = (AVP_SCRATCH_OT_place_room, AVP_SCRATCH_OT_player_start, AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator)
+PLACE = (AVP_SCRATCH_OT_place_room, AVP_SCRATCH_OT_place_corridor, AVP_SCRATCH_OT_place_door, AVP_SCRATCH_OT_player_start,
+         AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator)
 
 
 class AVP_SCRATCH_PT_new_level(bpy.types.Panel):
@@ -460,15 +569,27 @@ class AVP_SCRATCH_PT_new_level(bpy.types.Panel):
         for op in PLACE:
             col.operator(op.bl_idname)
         obj = context.active_object
-        if _rooms_kind(obj):
+        if obj is not None and obj.get(KIND) == DOOR_LEAF and obj.parent is not None:
+            obj = obj.parent   # a door's leaf: its door's settings and texture (they share it)
+        kind = _shell_kind(obj)
+        if kind:
             box = layout.box()
             box.label(text=f"{obj.name}'s textures")
-            for index, (key, label) in enumerate(SLOTS):
+            for index, (key, label) in enumerate(SLOTS_OF[kind]):
                 row = box.row(align=True)
                 row.prop_search(settings, key.lower(), settings, "textures", text=label)
                 row.operator(AVP_SCRATCH_OT_set_texture.bl_idname, text="Set").slot = key
                 material = obj.data.materials[index] if index < len(obj.data.materials) else None
                 box.label(text=f"   now: {material.get(RIM_PATH, 'none') if material else 'no slot'}")
+        if kind == DOOR:
+            box = layout.box()
+            box.label(text=f"{obj.name}, the door")
+            if door_settings_ready():
+                for name in DOOR_SETTINGS:
+                    box.prop(obj, name)
+            else:
+                box.label(text="Its settings come with the port of his door (M2-1);")
+                box.label(text="until then it exports as a plain module.")
         col = layout.column(align=True)
         col.operator(AVP_SCRATCH_OT_validate.bl_idname, icon='CHECKMARK')
         col.operator(AVP_SCRATCH_OT_export.bl_idname, icon='EXPORT')
@@ -491,7 +612,7 @@ def _add_menu(self, context):
 
 
 classes = (AVP_SCRATCH_TextureName, AVP_SCRATCH_LevelSettings, AVP_SCRATCH_OT_load_textures, AVP_SCRATCH_OT_place_room,
-           AVP_SCRATCH_OT_set_texture, AVP_SCRATCH_OT_player_start, AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator,
+           AVP_SCRATCH_OT_place_corridor, AVP_SCRATCH_OT_place_door, AVP_SCRATCH_OT_set_texture, AVP_SCRATCH_OT_player_start, AVP_SCRATCH_OT_mp_start, AVP_SCRATCH_OT_global_generator,
            AVP_SCRATCH_OT_validate, AVP_SCRATCH_OT_export, AVP_SCRATCH_PT_new_level, AVP_SCRATCH_MT_add)
 
 
