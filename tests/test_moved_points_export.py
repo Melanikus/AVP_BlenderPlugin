@@ -99,7 +99,9 @@ class MovedPointsExport(unittest.TestCase):
         top_after = [rebuild_tree(saved, node) for node in tree.children]
         changed = {index for index, (x, y) in enumerate(zip(top_before, top_after)) if x != y}
         expected = {index for index, node in enumerate(self.tree.children) if node.offset in (self.object_offset, self.shape_offset)}
-        self.assertEqual(changed, expected, "only the moved module's object and shape differ from the source")
+        self.assertLessEqual(changed, expected, "nothing but the moved module's object and shape differs from the source")
+        shape_index = [n.offset for n in self.tree.children].index(self.shape_offset)
+        self.assertIn(shape_index, changed, "its shape is written again (a pure move can leave its object's own chunk as it was)")
         shape_after = tree.children[[n.offset for n in self.tree.children].index(self.shape_offset)]
         object_after = tree.children[[n.offset for n in self.tree.children].index(self.object_offset)]
         self.assertEqual(check_module(rebuild_tree(saved, shape_after), rebuild_tree(saved, object_after)), [], "the retail rules")
