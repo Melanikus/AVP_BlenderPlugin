@@ -678,6 +678,25 @@ def _export(scene, text, light_plan=None):
             if any(n.identifier == b"TEXTANIM" for n in shape.children or ()):
                 light_plan.skipped.append(f"{obj.name}: animated texture changes are not supported")
                 continue
+        # MORE THAN ONE POINT MOVED, nothing added or taken away (the owner's Stranded_base3a, 11-28 23:46: Export refused "exactly one moved
+        # vertex"): the vertex path below writes one moved point, so the module is written whole from its mesh, as a reshaped one is, its
+        # texture picks and UVs with it (the whole writer takes each face's material and UVs). Only HERE: past the door branch and every skip
+        # above (asked first, 0c7de98 took morph doors, previewing doors and placed objects to the whole writer, whose refusal stopped the
+        # whole export: Vasquez's MUST 1 on 1959c98), and BEFORE the in-place texture and UV writes below (30a9507 came after them, so a
+        # refused module was saved half edited while its words said it was kept: Vasquez's MUST on ee849fa). A centre move is not this:
+        # every point moved the other way, and the recentre below writes it. The writer's own refusals are said by name, nothing of the module
+        # is written, and the rest of the level still exports
+        if origin_move is None and sum(1 for was, now in zip(struct.iter_unpack("<3f", initial), struct.iter_unpack("<3f", current))
+                                       if was != now) > 1:
+            try:
+                _, written, words = whole_shape.plan(scene, obj)
+            except ValueError as error:
+                light_plan.skipped.append(f"{obj.name}: its moved points can't be written ({error}); it is kept as it was")
+                continue
+            rebuilt.update(written)
+            light_plan.warnings.append(words)
+            edited_objects.append(obj)   # its layout changed: the refresh refuses it and says to import the saved file again
+            continue
         if texture_changed or uv_changed or initial != current:
             edited_objects.append(obj)
         # A texture pick, UV moves and a vertex move each write their own bytes, so one export takes all of them.
@@ -692,24 +711,6 @@ def _export(scene, text, light_plan=None):
                 edited_objects.remove(obj)
                 continue
             recentred.append(_recentre_shape(original, result, shape, header, placement, origin_move, scale, obj.name))
-            continue
-        # MORE THAN ONE POINT MOVED, nothing added or taken away (the owner's Stranded_base3a, 11-28 23:46: Export refused "exactly one moved
-        # vertex"): the vertex path below writes one moved point, so the module is written whole from its mesh, as a reshaped one is. Only HERE,
-        # past the door branch and every skip above: asked first (0c7de98), it took morph doors, previewing doors and placed objects to the whole
-        # writer, whose refusal stopped the whole export (Vasquez's MUST 1 on 1959c98). The writer's own refusals are said by name, and the rest
-        # of the level still exports
-        if sum(1 for was, now in zip(struct.iter_unpack("<3f", initial), struct.iter_unpack("<3f", current)) if was != now) > 1:
-            try:
-                _, written, words = whole_shape.plan(scene, obj)
-            except ValueError as error:
-                light_plan.skipped.append(f"{obj.name}: its moved points can't be written ({error}); it is kept as it was")
-                if obj in edited_objects:
-                    edited_objects.remove(obj)
-                continue
-            rebuilt.update(written)
-            light_plan.warnings.append(words)
-            if obj not in edited_objects:
-                edited_objects.append(obj)   # its layout changed: the refresh refuses it and says to import the saved file again
             continue
         inverse_rotation = quat_to_mat(*placement.quat).inverted()
         for index, (before, after) in enumerate(zip(struct.iter_unpack("<3f", initial),
