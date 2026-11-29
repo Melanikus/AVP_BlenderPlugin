@@ -61,11 +61,13 @@ def _show_on_screen(title, lines):
     file's window is up. A run without a window (background) has none to show."""
     if bpy.app.background:
         return
+    # at most 20 lines on the screen (Vasquez's NIT on 1959c98: a level with many tracks would fill it); the rest are in the console's log
+    shown = list(lines[:20]) + ([f"and {len(lines) - 20} more in the console"] if len(lines) > 20 else [])
 
     def show():
         window_manager = bpy.context.window_manager
         if window_manager is not None and window_manager.windows:
-            window_manager.popup_menu(lambda menu, _context: [menu.layout.label(text=line[:200]) for line in lines], title=title, icon='INFO')
+            window_manager.popup_menu(lambda menu, _context: [menu.layout.label(text=line[:200]) for line in shown], title=title, icon='INFO')
         return None
 
     bpy.app.timers.register(show, first_interval=0.5)

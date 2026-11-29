@@ -142,9 +142,15 @@ def payload(track):
 
 def _fitted(scene, obj, head, scale, rest, flags, smooth, hint_times, frame_zero, budget, offset=tm.ZERO):
     fps = scene.render.fps / scene.render.fps_base
+    # THE RATE first: the frames are what is sampled, so with the rate at most the import's own (track_math.MOST_FPS), the seconds below bound
+    # them too (Vasquez's MEDIUM 1 on 1959c98: fps_base 0.00001 let keys 300,000 frames apart read as a twentieth of a second)
+    if not 1 <= fps <= tm.MOST_FPS:
+        raise ValueError(f"the scene runs at {fps:g} frames a second; a track is written from a scene of 1 to {tm.MOST_FPS} frames a second")
     first, last = _key_span(obj)
     if last <= first:
         raise ValueError("its keys don't span any time")
+    if last - first > tm.MOST_TRACK_SECONDS * tm.MOST_FPS:
+        raise ValueError(f"its keys are {last - first:.0f} frames apart, more than the {tm.MOST_TRACK_SECONDS * tm.MOST_FPS} a track may span")
     # HOW LONG, before any frame is sampled (Vasquez's MEDIUM on 8a373eb, its export half): his motion is sampled frame by frame between
     # his keys, so keys far apart would be sampled for as long. A track may last as long as one is played (track_math.MOST_TRACK_SECONDS),
     # and the level's written tracks share its budget (budget, track_math.TrackBudget)

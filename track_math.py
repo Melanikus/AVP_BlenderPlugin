@@ -35,6 +35,10 @@ MOST_SECTIONS = 5825          # one 1 MiB pool block of 180-byte sections (mempo
 # is Area52, 402 s. So a track may last 600 s, and a level's played tracks 1,200 s in all: opening is then a few seconds at worst
 MOST_TRACK_SECONDS = 600
 MOST_LEVEL_TRACK_SECONDS = 1200
+# The most frames a second a track is keyed or written at: the import's own top rate (operator.py's FPS, 1 to 120). A track is written from
+# a scene's frames, one by one between keys, and Blender takes a rate up to 32,767 with a base down to 0.00001 (3.28e9 a second: Vasquez,
+# measured on 1959c98), so the seconds above bound the frames only with the rate bounded too: then a track is at most 72,000 frames
+MOST_FPS = 120
 # Degrees a section may turn: under the game's 180 (it always turns the short way). Rebellion's own tracks turn up to that: of the 1,312
 # sections in the 663 stock tracks, 196 turn over 120, 48 over 175, the largest under 180 is 179.829 (Vaults HDRSWCH) and two are exactly
 # 180 (measured 2026-11-29 with track_import.game_track). At 120, a re-fitted stock track came back split (Genshd1 RAMP-01AB's 173.15).
