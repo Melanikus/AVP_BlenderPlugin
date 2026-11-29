@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Blender's copies of a level material ARE that material (Dietrich, 2026-11-29; the owner: "we need to dedupe textures"). Used first by a
-door pose's texture check (door_morph.pose_texture_words: his BaseHub_MORPH); the module paths take it up next.
+"""Blender's copies of a level material ARE that material, in every export path (Dietrich, 2026-11-29; the owner: "we need to dedupe
+textures"): a door pose's texture check (door_morph.pose_texture_words: his BaseHub_MORPH), mesh_signature and the import snapshot
+(vertex_export), the whole-shape writer, the texture picker and new geometry; and "Use the original textures" (avp_panels.py) gives the
+slots back their originals.
 
 Copying a module with Ctrl+C / Ctrl+V gives the copy new copies of the module's materials AND of their pictures, named <material>.001,
 .002 ... (measured in Blender 5.2 on his Stranded: "..._dropshipbay01t.003", its picture "...dropshipbay01t.rim.003"; Shift+D, with
@@ -19,6 +21,7 @@ import re
 
 import bpy
 
+from .image_codec import MAX_IMAGE_BYTES, dimensions
 from .materials import TEX_PATH_PROP
 
 _COPY_NAME = re.compile(r"(?P<original>.+)\.\d{3,}")   # Blender numbers a copy .001, .002 ... and on past .999
@@ -38,12 +41,23 @@ def same_picture(first, second):
 
     Two packed images neither of which was painted on since it was loaded (is_dirty) hold the same pixels when their packed bytes are the
     same (a pasted copy carries its original's packed file byte for byte): those bytes are compared, which is far quicker than the pixels.
-    Otherwise the pixels themselves are."""
+    Otherwise the pixels themselves are.
+
+    BOUNDED (Vasquez's LOW, 11-29): only a picture no bigger than the add-on reads a level texture at all (image_codec.dimensions: each side
+    at most 2048, at most 1M pixels; at most 4 channels; a packed file at most MAX_IMAGE_BYTES) is compared. A bigger one is no level
+    texture, so a material holding one is itself, and no pixel array of it is ever made (16,384 a side would be two arrays of 1 GiB)."""
     if first == second:
         return True
-    if tuple(first.size) != tuple(second.size) or first.channels != second.channels or first.size[0] <= 0 or first.size[1] <= 0:
+    if tuple(first.size) != tuple(second.size) or first.channels != second.channels or not 0 < first.channels <= 4:
         return False
-    if (first.packed_file is not None and second.packed_file is not None and not first.is_dirty and not second.is_dirty
+    try:
+        dimensions(int(first.size[0]), int(first.size[1]))
+    except ValueError:
+        return False
+    packed = first.packed_file is not None and second.packed_file is not None
+    if packed and max(first.packed_file.size, second.packed_file.size) > MAX_IMAGE_BYTES:
+        return False
+    if (packed and not first.is_dirty and not second.is_dirty
             and first.packed_file.size == second.packed_file.size and first.packed_file.data == second.packed_file.data):
         return True
     count = first.size[0] * first.size[1] * first.channels

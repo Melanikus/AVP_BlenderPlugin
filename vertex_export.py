@@ -19,6 +19,7 @@ from .avp_fields import game_marker, classify, read_edits
 from .geometry import quat_to_mat
 from .geometry import extract_polygons
 from .level_validation import read_level, check_geometry_range
+from .material_copies import counted_name
 from .parsers.shapes import OBJHEAD_OFF_POS, parse_objhead1
 from .raw_rif import MAX_RIF_BYTES, source_from_text, walk_tree, reader_boundary
 from .session_log import report as _report
@@ -58,8 +59,10 @@ def mesh_signature(mesh, include_uv=True, include_material=True, counts=None, ma
             layer.data.foreach_get("uv", values)
             digest.update(_array_bytes(values[:counts[3] * 2]))
     if include_material:
+        # each slot by the level material it stands for: Blender's copy of one (a pasted module's ".003") counts as that one
+        # (material_copies.py), so a copy is never a change of material
         for material in list(mesh.materials)[:material_count]:
-            digest.update((material.name if material else "").encode("utf-8") + b"\0")
+            digest.update(counted_name(material).encode("utf-8") + b"\0")
     return digest.hexdigest()
 
 
@@ -77,7 +80,7 @@ def baseline(obj):
         "uv_coordinates": _encoded_uvs(obj.data),
         "uv_mapping": list(obj.data.get("avp_blender_plugin_uv_mapping", ())),
         "topology_signature": mesh_signature(obj.data, include_uv=False, include_material=False),
-        "material_names": [material.name if material else "" for material in obj.data.materials],
+        "material_names": [counted_name(material) for material in obj.data.materials],   # as mesh_signature counts them
         "material_indices": [polygon.material_index for polygon in obj.data.polygons],
     }
 

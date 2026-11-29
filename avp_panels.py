@@ -430,6 +430,49 @@ class AVP_BLENDER_PLUGIN_OT_recentre_shape(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class AVP_BLENDER_PLUGIN_OT_use_original_textures(bpy.types.Operator):
+    bl_idname = "avp_blender_plugin.use_original_textures"
+    bl_label = "Use the original textures"
+    bl_description = ("Give every object of this level back the level's own materials where it holds Blender's copies of them "
+                      "(<material>.001 ..., as Ctrl+C / Ctrl+V makes): the same game texture with the same pixels. Export already "
+                      "counts such a copy as its original; this tidies the file. The copies left unused go with Blender's own "
+                      "File > Clean Up > Purge Unused Data")
+    bl_options = {'REGISTER', 'UNDO'}
+
+    @classmethod
+    def poll(cls, context):
+        obj = context.object
+        return obj is not None and bool(obj.get("avp_blender_plugin_source_text"))
+
+    def execute(self, context):
+        from .material_copies import copies_in
+        source = context.object["avp_blender_plugin_source_text"]
+        meshes = {obj.data for obj in bpy.data.objects
+                  if obj.type == 'MESH' and obj.get("avp_blender_plugin_source_text") == source}
+        found = copies_in(meshes)
+        for mesh, slot, _, original in found:
+            mesh.materials[slot] = original
+        words = (f"{len(found)} material slot(s) of {len({mesh.as_pointer() for mesh, *_ in found})} mesh(es) given back the level's own "
+                 f"materials; the copies left unused go with File > Clean Up > Purge Unused Data" if found
+                 else "No object of this level holds Blender's copy of a level material")
+        log.info("AvP original textures: %s", words)
+        _report(self, {'INFO'}, words)
+        return {'FINISHED'}
+
+
+def _draw_material_copies(layout, obj):
+    """A box on an object that holds Blender's copies of level materials (only its own slots are looked at, so a redraw stays quick)."""
+    from .material_copies import copies_in
+    if obj is None or obj.type != 'MESH':
+        return
+    found = copies_in([obj.data])
+    if found:
+        box = layout.box()
+        box.label(text=f"{len(found)} of its materials are Blender's copies of the level's own", icon='INFO')
+        box.label(text="(" + ", ".join(sorted({copy.name for _, _, copy, _ in found}))[:120] + "): Export counts them as the originals")
+        box.operator("avp_blender_plugin.use_original_textures")
+
+
 def _draw_light_set_source(box, header, ambient, editable=False):
     box.label(text="Source lighting set (ambience editable)" if editable else "Source lighting set (read only)", icon='INFO')
     if header is None:
@@ -470,6 +513,7 @@ class _ObjectPanel:
             return False
 
     def draw(self, context):
+        _draw_material_copies(self.layout, context.object)
         try:
             text, raw, tree, node = object_source(context.object, display=True)
             edits = read_edits(text)
@@ -1616,7 +1660,7 @@ class AVP_BLENDER_PLUGIN_PT_reimport(bpy.types.Panel):
         self.layout.label(text="Old data is not migrated or exported.")
 
 
-classes = (AVP_BLENDER_PLUGIN_OT_swap_door_pose, AVP_BLENDER_PLUGIN_PT_door_poses, AVP_BLENDER_PLUGIN_PT_reimport, AVP_BLENDER_PLUGIN_OT_edit_field, AVP_BLENDER_PLUGIN_OT_recentre_shape, AVP_BLENDER_PLUGIN_OT_preview_door, AVP_BLENDER_PLUGIN_OT_play_door, AVP_BLENDER_PLUGIN_PT_module, AVP_BLENDER_PLUGIN_PT_door, AVP_BLENDER_PLUGIN_PT_lift,
+classes = (AVP_BLENDER_PLUGIN_OT_swap_door_pose, AVP_BLENDER_PLUGIN_PT_door_poses, AVP_BLENDER_PLUGIN_PT_reimport, AVP_BLENDER_PLUGIN_OT_edit_field, AVP_BLENDER_PLUGIN_OT_recentre_shape, AVP_BLENDER_PLUGIN_OT_use_original_textures, AVP_BLENDER_PLUGIN_OT_preview_door, AVP_BLENDER_PLUGIN_OT_play_door, AVP_BLENDER_PLUGIN_PT_module, AVP_BLENDER_PLUGIN_PT_door, AVP_BLENDER_PLUGIN_PT_lift,
            AVP_BLENDER_PLUGIN_PT_light, AVP_BLENDER_PLUGIN_PT_placed_light, AVP_BLENDER_PLUGIN_PT_generator, AVP_BLENDER_PLUGIN_PT_object, AVP_BLENDER_PLUGIN_PT_binary_switch,
            AVP_BLENDER_PLUGIN_PT_multi_switch, AVP_BLENDER_PLUGIN_PT_linked_switch, AVP_BLENDER_PLUGIN_PT_area_switch, AVP_BLENDER_PLUGIN_PT_fan,
            AVP_BLENDER_PLUGIN_PT_damage_volume, AVP_BLENDER_PLUGIN_PT_self_destruct, AVP_BLENDER_PLUGIN_PT_message, AVP_BLENDER_PLUGIN_PT_mission,

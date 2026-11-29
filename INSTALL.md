@@ -520,6 +520,14 @@ textures still exports its points, and Export says it shows the door's
 textures. When it writes a new pose, Export's last line says so:
 **`<door>`'s closed pose written from `<door>_MORPH`**.
 
+The same holds for every module: a module given Blender's copies of the
+level's own materials (same game texture, same pixels) exports as with the
+originals, and nothing new is written for them. A copy you painted on is a
+texture of your own. To tidy the file, click **Use the original textures** in
+the object's AvP panel (it shows when the object holds such copies): every
+object of the level gets the level's own materials back, and **File > Clean
+Up > Purge Unused Data** removes the copies.
+
 Messages you may see on export:
 
 | Message | What to do |
