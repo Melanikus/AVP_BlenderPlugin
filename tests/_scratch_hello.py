@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The owner's "hello" level, made from zero through OUR operators only (scratch/ui.py), as it was made on 2026-11-21 with AdiJager's
-add-on (AvP-docs/tools/vasquez/blendavp/hello-world.py and hello-sp.py): one 10 x 8 x 4 m room with the same three game textures
+add-on (the team notes: tools/vasquez/blendavp/hello-world.py and hello-sp.py): one 10 x 8 x 4 m room with the same three game textures
 (floor pred_orange_floor_test01, walls pred_star_wall_test01, ceiling area52's medceil), a point light 3 m up, the World's ambient
 (0.3 grey, strength 1), the Global Generator Data, and a start:
 - hello.rif: a multiplayer start;

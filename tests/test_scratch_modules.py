@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scene proof: milestone 2's new-level UI, the pieces "testbase" is built from (Frost, 2026-11-28, M2-2 and M2-3 of Dietrich's
-design, AvP-docs/director/design-dietrich-blendavp-m2.md).
+design, the team notes: director/design-dietrich-blendavp-m2.md).
 
 It checks, in a background Blender with only this add-on, through our operators only:
   - Place Room with doorways in the walls chosen: each doorway a hole (the shape itself is checked in tests/test_scratch_geometry.py),

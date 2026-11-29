@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scene proof (P5 of AvP-docs/director/design-drake-blendavp-scratch-export.md): the owner's "hello" made from zero with OUR plugin is
+"""Scene proof (P5 of the team notes: director/design-drake-blendavp-scratch-export.md): the owner's "hello" made from zero with OUR plugin is
 the level AdiJager's add-on made on 2026-11-21, which Open Inteng opened, Validated, and the game loaded as a custom map.
 
 The 11-21 files are kept in tests/data/hello-1121/ (hello.rif sha256 d41612ca..., hello_sp.rif 6bf2aa96...: made by his BlendAvP at

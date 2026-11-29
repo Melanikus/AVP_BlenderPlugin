@@ -4,7 +4,7 @@ WHAT FOR. The owner, 2026-11-28: "I want our unified plugin with the the Ui chan
 'hello' rif". His add-on (github.com/AdiJager/BlendAvP, GPL-3.0-or-later, as ours) can make a level from nothing; ours could only edit a
 level it imported. So his from-scratch export comes into ours, under scratch/. It isn't copied by hand: this tool makes it from his files
 at the commit tools/port_manifest.json pins, so anyone can make it again, check it, and move the pin to take his later fixes. The design:
-AvP-docs/director/design-drake-blendavp-scratch-export.md (Drake, 2026-11-28).
+the team notes: director/design-drake-blendavp-scratch-export.md (Drake, 2026-11-28).
 
 WHAT IT DOES, in order, from tools/port_manifest.json:
   1. Reads each of his files named in "files" from .upstream/BlendAvP/ (beside this repository's root: his files at the pinned commit,

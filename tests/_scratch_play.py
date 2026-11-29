@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hudson's list of steps for a level made here: the file `<level>.play` that the game's test player Hudson reads from its
 HudsonChains folder with play=yes, and walks, step by step, on his own feet (Frost, 2026-11-28, M2-6 (b) of
-AvP-docs/director/design-frost-m2-6.md). For a custom map the game names the level "Custom/<name>", so the file goes in
+the team notes: director/design-frost-m2-6.md). For a custom map the game names the level "Custom/<name>", so the file goes in
 HudsonChains\\Custom\\<name>.play in the game's folder.
 
 Each step here is a "goto": walk to a place, and nothing else. (A "walk" step is for a walk-in switch and needs an object of its

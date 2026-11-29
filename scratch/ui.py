@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A level from zero, in OUR plugin's UI (the owner, 2026-11-28: "I need to make a map from zero to fully test"; Drake's design,
-AvP-docs/director/design-drake-blendavp-scratch-export.md, piece P3; written by Frost).
+the team notes: director/design-drake-blendavp-scratch-export.md, piece P3; written by Frost).
 
 What this file gives the artist:
   - the "AvP: New level" section in the 3D view's AvP tab (the N panel), and Add > AvP in the 3D view;

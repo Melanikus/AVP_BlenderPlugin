@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The shapes the new-level UI places (scratch/ui.py), made in plain Python, no Blender: a room you stand in, with doorways cut in its
 walls; a corridor, a room with its two ends open; and a door's solid slab (Frost, 2026-11-28, milestone 2, Dietrich's design
-AvP-docs/director/design-dietrich-blendavp-m2.md, M2-2 and M2-3).
+the team notes: director/design-dietrich-blendavp-m2.md, M2-2 and M2-3).
 
 HOW A ROOM IS MADE: its floor, its ceiling and its four walls are cut along the same lines, and the cells that fall in a doorway are left
 out. The lines are every corner of the room and every edge of every doorway, so where a wall meets the floor, another wall or the ceiling,
