@@ -6,6 +6,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-alpha.6] - 2026-11-29
+
+### Added
+
+- **A level from zero.** The **AvP: New level** panel (the 3D view's **AvP** tab, and **Add > AvP**) places each piece centred on the
+  3D cursor: **Place Room** (a box with a doorway on each wall ticked), **Place Corridor** (open at both ends, along X or Y), **Place
+  Door** (shut and unlocked, opening on approach; Starts open, Locked, Opens on approach, Open and Close time in its box), **Player
+  Start**, **Multiplayer Start**, **Global Generator Data** and **Alien Generator**.
+  - **Load Game Textures** reads the game's own textures from its packs; each room's Floor, Walls and Ceiling are picked in its box.
+  - **Validate Level** says whether the level can be exported and warns about what won't work.
+  - **Export From Scratch** writes the level as a `.rif` named as the game's Custom maps list it.
+  - Tested end to end on a one-room and a five-room level: Open Inteng opened, linked, plotted and exported them, and AvPx loaded each
+    as a custom map.
+- **Level tracks move in Blender.** With **Animate Level Tracks** (on by default, **FPS** 60), every track the game plays moves on its
+  own object at the game's time. A track's four ticks (Loop Track, Loop back and forth, Playing at start, Use Track Smoothing) are
+  kept on its object and exported. The scene's frame rate and end follow the tracks.
+- **A .blend saved with alpha.5 plays its tracks when it is opened**, with no new import. Objects already keyed, with keys, NLA strips
+  or drivers of their own, or moved since the import, are left as they are.
+- **The tracks you key export.** With **Strict Level Import**, keys added or changed on a track object export as its track, fitted
+  from the key poses; untouched tracks are written back exactly. What can't be a track (scale keys, keys on a module, an object the
+  game moves its own way) is named in Export's report, and the rest of the level is still written.
+- **Use the original textures.** When an object holds Blender's copies of the level's materials, its AvP panel says so and this
+  button gives every object of the level the level's own materials back.
+
+### Fixed
+
+- **A module with several points moved exports.** It used to be refused ("This testable case exports exactly one moved vertex"); it
+  is now written whole, as a reshaped module is.
+- **A door's closed pose made from a copy exports.** A copy made with Ctrl+C / Ctrl+V was skipped ("has changed faces, edges or
+  materials") because it gets copies of the door's materials. A pose is refused now only for changed faces or edges; a pose with
+  other textures exports its points with a warning (the game shows every pose with the door's textures). Export's last line says
+  "`<door>`'s closed pose written from `<door>_MORPH`" instead of "no exportable changes".
+- **A pose's name is matched in any letter case** (`Level_Door_MORPH` is `Level_door`'s), and a `_MORPH` copy that pairs with no door
+  is named, with the door it meant, in Export's report and in **AvP Door Poses**; the rest of the level is still written.
+- **A plain copy of a module says what it is**: "`<copy>` and `<module>` are one module of the level (one is a copy of the other):
+  Export can't add a module to a level, so nothing was saved".
+- **Copied textures are the level's own.** Blender's copies of a level material (`<name>.001` ..., the same game texture, the same
+  pixels) count as the original in every export path; nothing new is written for them. A module holding such copies with a point
+  moved used to stop the whole export.
+
+### Known limits
+
+- Only the boxes the New level commands make are tested; a room reshaped by hand before export isn't.
+- A track longer than 600 s, or a level whose tracks last more than 1,200 s in all, isn't played in Blender, and is written back as
+  it was. A track has at most 5,825 sections; one section turns at most 179.9 degrees.
+- Export can't add a module to a level: a copy of a module is only taken as a door's closed pose.
+
 ## [1.0.0-alpha.5] - 2026-11-22
 
 ### Added
