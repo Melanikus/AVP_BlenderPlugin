@@ -19,6 +19,7 @@ from .avp_fields import game_marker, classify, read_edits
 from .geometry import quat_to_mat
 from .geometry import extract_polygons
 from .level_validation import read_level, check_geometry_range
+from .material_copies import counted_name
 from .parsers.shapes import OBJHEAD_OFF_POS, parse_objhead1
 from .raw_rif import MAX_RIF_BYTES, source_from_text, walk_tree, reader_boundary
 from .session_log import report as _report
@@ -58,8 +59,10 @@ def mesh_signature(mesh, include_uv=True, include_material=True, counts=None, ma
             layer.data.foreach_get("uv", values)
             digest.update(_array_bytes(values[:counts[3] * 2]))
     if include_material:
+        # each slot by the level material it stands for: Blender's copy of one (a pasted module's ".003") counts as that one
+        # (material_copies.py), so a copy is never a change of material
         for material in list(mesh.materials)[:material_count]:
-            digest.update((material.name if material else "").encode("utf-8") + b"\0")
+            digest.update(counted_name(material).encode("utf-8") + b"\0")
     return digest.hexdigest()
 
 
@@ -77,7 +80,7 @@ def baseline(obj):
         "uv_coordinates": _encoded_uvs(obj.data),
         "uv_mapping": list(obj.data.get("avp_blender_plugin_uv_mapping", ())),
         "topology_signature": mesh_signature(obj.data, include_uv=False, include_material=False),
-        "material_names": [material.name if material else "" for material in obj.data.materials],
+        "material_names": [counted_name(material) for material in obj.data.materials],   # as mesh_signature counts them
         "material_indices": [polygon.material_index for polygon in obj.data.polygons],
     }
 
@@ -503,7 +506,8 @@ def _export(scene, text, light_plan=None):
         if offset is None and obj.get("avp_blender_plugin_type") == "morph":
             continue   # the importer's study copy of a morph target ("Import Morph"), not part of the level
         if isinstance(offset, int) and offset in objects:
-            # a copy of a door that is named <door>_MORPH is a second pose to add; any other copy is still refused
+            # TWO OBJECTS ON ONE PLACEMENT: one is a copy (Shift+D and Ctrl+C / Ctrl+V keep the module's placement). A copy of a door
+            # named <door>_MORPH (any letter case) is a second pose to add
             other = objects[offset]
             if door_morph.pose_name_matches(other.name, obj.name):
                 new_poses.append((other, obj))
@@ -512,8 +516,22 @@ def _export(scene, text, light_plan=None):
                 objects[offset] = obj
                 new_poses.append((obj, other))
                 continue
-        if not isinstance(offset, int) or str(offset) not in placements or offset in objects:
-            raise ValueError(f"{obj.name}: missing or duplicated preserved placement")
+            # a copy named as a pose that pairs with no door: skipped by name, saying the closest door and why (the owner, 11-29: "let's
+            # make it smart to tell you that"); the other one is the module, and the rest of the level is still written
+            for copy, module in ((obj, other), (other, obj)):
+                words = door_morph.unpaired_pose_words(copy)
+                if words is not None:
+                    light_plan.skipped.append(f"{copy.name}: {words}")
+                    objects[offset] = module
+                    break
+            else:
+                # any other copy: which of the two is the module can't be told, so nothing is saved, in words he can act on
+                raise ValueError(f"{obj.name} and {other.name} are one module of the level (one is a copy of the other): Export can't "
+                                 f"add a module to a level, so nothing was saved. Delete the copy (a door's closed pose is a copy of the "
+                                 f"door, named <door>{door_morph.POSE_SUFFIX})")
+            continue
+        if not isinstance(offset, int) or str(offset) not in placements:
+            raise ValueError(f"{obj.name}: missing preserved placement")
         objects[offset] = obj
     if {str(offset) for offset in objects} != set(placements):
         raise ValueError("Imported geometry was added or removed; vertex-only export cannot save that")
@@ -531,12 +549,15 @@ def _export(scene, text, light_plan=None):
     edited_objects = []
     from .new_geometry import has_additions
     from . import whole_shape
+    from . import track_export
+    # An object whose place or turn is keyed is a track object (track_export.py): its matrix is the track's at this frame, not a move,
+    # so it is judged as unmoved here and its motion is written as its track
     regular_pending = any(
         not has_additions(obj.data, placements[str(offset)])
         and not whole_shape.needs_rebuild(obj, placements[str(offset)])
         and (mesh_signature(obj.data) != placements[str(offset)]["signature"]
              or obj.get("avp_blender_plugin_texture_edits")
-             or ([value for row in obj.matrix_world for value in row] == placements[str(offset)]["matrix"]
+             or ((track_export.plays_as_track(obj, nodes[offset]) or [value for row in obj.matrix_world for value in row] == placements[str(offset)]["matrix"])
                  and coordinate_bytes(obj.data) != baseline_coordinates(
                      placements[str(offset)], len(obj.data.vertices), obj.name)))
         for offset, obj in objects.items())
@@ -593,7 +614,8 @@ def _export(scene, text, light_plan=None):
             light_plan.skipped.append(f"{obj.name}: changed modifiers ignored; base mesh exported")
             light_plan.preserved_state.setdefault(obj, set()).add("modifiers")
         origin_move = None
-        if obj not in light_plan.moved_meshes and [value for row in obj.matrix_world for value in row] != saved["matrix"]:
+        if (obj not in light_plan.moved_meshes and not track_export.plays_as_track(obj, nodes[offset])
+                and [value for row in obj.matrix_world for value in row] != saved["matrix"]):
             # A moved object is refused. The one move the export keeps is the centre: the origin moved and the mesh moved
             # the opposite way, so nothing changed in the world.
             if not (growing or uv_changed or texture_changed):
@@ -674,6 +696,25 @@ def _export(scene, text, light_plan=None):
             if any(n.identifier == b"TEXTANIM" for n in shape.children or ()):
                 light_plan.skipped.append(f"{obj.name}: animated texture changes are not supported")
                 continue
+        # MORE THAN ONE POINT MOVED, nothing added or taken away (the owner's Stranded_base3a, 11-28 23:46: Export refused "exactly one moved
+        # vertex"): the vertex path below writes one moved point, so the module is written whole from its mesh, as a reshaped one is, its
+        # texture picks and UVs with it (the whole writer takes each face's material and UVs). Only HERE: past the door branch and every skip
+        # above (asked first, 0c7de98 took morph doors, previewing doors and placed objects to the whole writer, whose refusal stopped the
+        # whole export: Vasquez's MUST 1 on 1959c98), and BEFORE the in-place texture and UV writes below (30a9507 came after them, so a
+        # refused module was saved half edited while its words said it was kept: Vasquez's MUST on ee849fa). A centre move is not this:
+        # every point moved the other way, and the recentre below writes it. The writer's own refusals are said by name, nothing of the module
+        # is written, and the rest of the level still exports
+        if origin_move is None and sum(1 for was, now in zip(struct.iter_unpack("<3f", initial), struct.iter_unpack("<3f", current))
+                                       if was != now) > 1:
+            try:
+                _, written, words = whole_shape.plan(scene, obj)
+            except ValueError as error:
+                light_plan.skipped.append(f"{obj.name}: its moved points can't be written ({error}); it is kept as it was")
+                continue
+            rebuilt.update(written)
+            light_plan.warnings.append(words)
+            edited_objects.append(obj)   # its layout changed: the refresh refuses it and says to import the saved file again
+            continue
         if texture_changed or uv_changed or initial != current:
             edited_objects.append(obj)
         # A texture pick, UV moves and a vertex move each write their own bytes, so one export takes all of them.
@@ -713,13 +754,15 @@ def _export(scene, text, light_plan=None):
             _update_derived_geometry(original, result, shape, index, obj.name)
             edited_geometry = shape_headers[0], placement
     for pose in pose_objects:
-        if door_morph.export_stored_pose(original, result, nodes, objects, record, pose, scale, light_plan.skipped):
+        if door_morph.export_stored_pose(original, result, nodes, objects, record, pose, scale, light_plan.skipped, light_plan.warnings):
             morph_writes += 1
             edited_objects.append(pose)
     for door, copy in new_poses:
-        made = door_morph.export_new_pose(original, tree, nodes, objects, record, door, copy, scale, light_plan.skipped)
+        made = door_morph.export_new_pose(original, tree, nodes, objects, record, door, copy, scale, light_plan.skipped,
+                                          light_plan.warnings)
         if made:
             prepend[made[0]] = made[1]
+            light_plan.new_poses.append(f"{door.name}'s closed pose written from {copy.name}")
     if prepend and (changes or uv_writes or texture_writes or additions or recentred or morph_writes):
         raise ValueError("Export a new second pose on its own: undo or export the vertex, UV, texture and geometry edits first")
     if len(prepend) > 1:
@@ -729,7 +772,14 @@ def _export(scene, text, light_plan=None):
     from .raw_rif import replace_payloads
     if set(additions) & set(rebuilt):
         raise ValueError("A module can't take new geometry and be rebuilt whole in one export")
-    payloads = {**additions, **rebuilt}
+    # THE TRACKS (track_export.py): a family of their own, merged here with the others; only two edits on one chunk are refused
+    track_payloads, track_prepend, track_edited = track_export.plan_tracks(scene, original, tree, record, text,
+                                                                           light_plan.skipped, light_plan.warnings)
+    if set(track_payloads) & (set(additions) | set(rebuilt)) or set(track_prepend) & set(prepend):
+        raise ValueError("A track and another edit change the same part of the level; export them one at a time")
+    edited_objects.extend(obj for obj in track_edited if obj not in edited_objects)
+    payloads = {**additions, **rebuilt, **track_payloads}
+    prepend = {**prepend, **track_prepend}
     decoded = replace_payloads(bytes(result), tree, payloads, prepend) if payloads or prepend else bytes(result)
     scan = read_level(decoded, skipped=[])   # the saved bytes' own check is _check_unread_kept, in finish()
     if recentred:
@@ -743,7 +793,8 @@ def _export(scene, text, light_plan=None):
         _check_scaled_bounds(decoded, header, placement.pos, scan.environment_scale)
         log.info("Vertex export changed %s vertex %s at byte %s: %s -> %s; derived normals/bounds updated; no size/offset fields changed", *changes[0])
         return finish(decoded, edited_objects)
-    if uv_writes or texture_writes or additions or rebuilt or prepend or morph_writes or light_plan.changed or record.get("custom_textures"):
+    if (uv_writes or texture_writes or additions or rebuilt or prepend or morph_writes or track_payloads or light_plan.changed
+            or record.get("custom_textures")):
         return finish(decoded, edited_objects)
     # No edits: the file as it came (its compressed copy, checked against the source in _checked_source), or the source
     raw_file = _stored_compressed(record, original)
@@ -965,7 +1016,9 @@ class EXPORT_OT_avp_blender_plugin(bpy.types.Operator):
                 f"Saved {os.path.basename(target)}{backup_report}; module vertex, UV or texture export"
                 f"{'; light edits saved' if light_plan.changed else ''}"
                 f"{'; custom texture names saved' if custom_textures else ''}"
-                f"{'; no exportable changes' if not edited and not light_plan.changed and not custom_textures else ''}{refresh_warning}")
+                f"{''.join('; ' + pose for pose in light_plan.new_poses)}"
+                f"{'; no exportable changes' if not edited and not light_plan.changed and not custom_textures and not light_plan.new_poses else ''}"
+                f"{refresh_warning}")
         return {'FINISHED'}
 
 

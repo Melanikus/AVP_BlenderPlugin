@@ -17,6 +17,7 @@ line is ever written to. When two run at once, give each its own copy of the gam
   blender -b --factory-startup --python-exit-code 1 --python tests/test_uv_pick_refused.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_uv_texture_picker.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_whole_shape_export.py -- <game data>
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_moved_points_export.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_whole_shape_round_trip.py -- <game data> --levels Genshd1 Derelict Invasion kens-co-op
   blender -b --factory-startup --python-exit-code 1 --python tests/test_texture_any_face.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_new_level.py -- <game data>
@@ -24,4 +25,10 @@ line is ever written to. When two run at once, give each its own copy of the gam
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_hello_tree.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_testbase.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_testbase_play.py -- <game data>
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_track_import.py -- <game data>
+  blender -b <a COPY of a .blend an older add-on saved: tests/_make_old_track_fixture.py makes one> -Y --python-exit-code 1 --python tests/test_track_open.py
   blender -b <a COPY of the owner's kens_co_op .blend> -Y --python-exit-code 1 --python tests/test_his_kens_pick.py
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_track_export.py -- <game data>
+  blender -b <a COPY of the owner's AVPStranded.blend> -Y --python-exit-code 1 --python tests/test_his_stranded_track.py
+  blender -b <a COPY of the owner's AVPStranded .blend of 11-29 04:14> -Y --python-exit-code 1 --python tests/test_his_stranded_pose.py
+  blender -b <a COPY of the owner's AVPStranded .blend of 11-29 06:00> -Y --python-exit-code 1 --python tests/test_his_stranded_textures.py

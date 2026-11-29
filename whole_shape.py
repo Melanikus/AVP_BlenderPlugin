@@ -35,6 +35,7 @@ from mathutils import Vector
 
 from .geometry import extract_polygons, quat_to_mat
 from .level_validation import check_geometry_range, read_level
+from .material_copies import counted_name, counted_saved_name, original_of
 from .parsers.shapes import parse_objhead1
 from .raw_rif import source_from_text, walk_tree
 from .vertex_export import (
@@ -282,7 +283,7 @@ def _plan(scene, obj):
     import_bitmaps = {}      # material name -> the bitmaps its imported faces used
     import_types = {}        # material name -> Counter of (type, flags) its imported faces used
     import_colours = {}      # material name -> Counter of the colour words its UNTEXTURED imported faces used (a flat colour)
-    names = saved["material_names"]
+    names = [counted_saved_name(name) for name in saved["material_names"]]   # each as material_copies counts it, as the faces below are
     slots = saved["material_indices"]
     for face in range(counts[2]):
         first = face * 3 * 5
@@ -354,7 +355,7 @@ def _plan(scene, obj):
             if [entry["verts"][c] for c in corners] != originals:
                 continue
             material = mesh.materials[face.material_index] if face.material_index < len(mesh.materials) else None
-            if (material.name if material else "") != names[slots[imported]]:
+            if counted_name(material) != names[slots[imported]]:   # Blender's copy of its own material (".003") is that material
                 return None
             if base_uv_bytes:
                 now = b"".join(struct.pack("<2f", *uv_data[loop].uv) for loop in face.loop_indices)
@@ -417,8 +418,9 @@ def _plan(scene, obj):
                 out_normals.append(src_pnorms[normal_at * 12:normal_at * 12 + 12])
                 kept.append(polygon_index)
                 continue
-        # ---- a face written anew
-        material = mesh.materials[face.material_index] if face.material_index < len(mesh.materials) else None
+        # ---- a face written anew. Its material is Blender's copy of a level material (a pasted module's ".003") taken as that
+        # material (material_copies.py): the copy's texture is the original's, so nothing new is written for it
+        material = original_of(mesh.materials[face.material_index]) if face.material_index < len(mesh.materials) else None
         # half of an original quad whose other half changed, or a copy of an original polygon: it is still that polygon's
         source_polygon = part[0] if part is not None else inherited(face)
         if source_polygon is not None:

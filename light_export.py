@@ -2,7 +2,7 @@
 
 """Validated light-only writes and shared marker/fixture/emitter positions."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import json
 import math
 import struct
@@ -34,6 +34,9 @@ class LightPlan:
     skipped: list
     saved_edits: set
     preserved_state: dict
+    # the doors' new closed poses the export wrote ("BaseHub's closed pose written from BaseHub_MORPH"), for its report's last line: a new
+    # pose is no edited module, so that line said "no exportable changes" for one it had written (the owner's BaseHub, 11-29)
+    new_poses: list = field(default_factory=list)
 
 
 class UnsupportedLightTransform(ValueError):

@@ -13,6 +13,7 @@ extents of the pose rewritten to match. A copy of a door named `<door>_MORPH`, w
 yet, becomes a new SUBSHAPE + FRMMORPH (the door then opens and closes in the game).
 """
 
+import difflib
 import math
 import re
 import struct
@@ -357,7 +358,82 @@ def _single_shape_copy(shape):
 
 
 def pose_name_matches(door, candidate):
-    return re.fullmatch(re.escape(door) + re.escape(POSE_SUFFIX) + r"(\.\d+)?", candidate) is not None
+    """True when `candidate` is the name of `door`'s second pose: the door's name, then _MORPH, then Blender's own .001, .002 ... if it has
+    one. The letters' case doesn't count (the owner, 11-29, typed "Stranded_Base_MORPH" for the door "Stranded_base", and no pose came of
+    it). Every caller also asks for the two on ONE placement of the level, so a name can never pair a copy with the wrong door."""
+    return re.fullmatch(re.escape(door) + re.escape(POSE_SUFFIX) + r"(\.\d+)?", candidate, re.IGNORECASE) is not None
+
+
+# A name made as a pose's is: what it names (the door), then _MORPH, then Blender's .001 ... if any; in any letter case
+_POSE_NAME = re.compile(r"(?P<door>.+)" + re.escape(POSE_SUFFIX) + r"(\.\d+)?", re.IGNORECASE)
+_PLACEMENT = "avp_blender_plugin_object_chunk_offset"
+
+
+def _kind_of(obj):
+    """What a level mesh is, by its level data: "door" (a module with a door's strategy), "module", "placed" (a placed object), or None
+    when its data can't be read."""
+    from .avp_fields import classify, object_source
+    try:
+        _, raw, _, node = object_source(obj, display=True)
+        if not is_module(raw, node):
+            return "placed"
+        return "door" if classify(node, raw) == "door" else "module"
+    except (ValueError, struct.error, KeyError, IndexError):
+        return None
+
+
+def unpaired_pose_words(obj):
+    """Why a COPY named as a door's closed pose (<door>_MORPH) is no door's pose, in words that name the closest door; None when its name
+    is no such name, when it is no copy, or when it pairs (the owner, 11-29: "let's make it smart to tell you that": never a silent nothing).
+
+    A copy is a mesh on the same placement of the level as another one (Shift+D and Ctrl+C / Ctrl+V keep the module's placement). A copy
+    of a door named <door>_MORPH is that door's closed pose; one that doesn't pair has a name off by a letter, or is a copy of another module
+    than the one it names, or names something that never opens."""
+    if obj is None or obj.type != 'MESH' or obj.get(PROP_TARGET) is not None:
+        return None   # a stored pose is paired by its own properties (find_door), never by its name
+    match = _POSE_NAME.fullmatch(obj.name)
+    offset = obj.get(_PLACEMENT)
+    if match is None or offset is None:
+        return None
+    meshes = [other for other in _level_meshes(obj) if other is not obj and other.get(PROP_TARGET) is None]
+    sources = [other for other in meshes if other.get(_PLACEMENT) == offset]
+    if not sources or any(pose_name_matches(source.name, obj.name) for source in sources):
+        return None   # no copy (a module of its own whose name happens to end so), or it pairs
+    source, named_as = sources[0], match.group("door")
+    named = [other for other in meshes if other.name.lower() == named_as.lower()]
+    if named:
+        door = named[0]
+        kind = _kind_of(door)
+        if kind == "placed":
+            return (f"{door.name} is not a door: it is a placed object, and only a module opens and closes in the game; this is a copy of "
+                    f"{source.name}")
+        what = {"door": "is a door", "module": "is a module"}.get(kind, "is in the level")   # None: its level data can't be read
+        return (f"{door.name} {what}, but this copy isn't at its place: it is a copy of {source.name}. For {door.name}'s closed pose, "
+                f"copy {door.name} itself and name the copy {door.name}{POSE_SUFFIX}")
+    lower = {other.name.lower(): other for other in meshes}
+    close = difflib.get_close_matches(named_as.lower(), list(lower), n=1, cutoff=0.6)
+    guess = lower[close[0]] if close else None
+    if guess is None or guess is source:
+        return f"no door is named {named_as}: did you mean {source.name}? This is a copy of it: name it {source.name}{POSE_SUFFIX}"
+    return (f"no door is named {named_as}: did you mean {guess.name}? This is a copy of {source.name}, so it can only be {source.name}'s "
+            f"closed pose (named {source.name}{POSE_SUFFIX})")
+
+
+def pose_name_problems(obj):
+    """[(copy, words)] for the AvP Door Poses panel on `obj`: `obj` itself when it is a copy named as a pose that pairs with no door, and
+    every such copy on `obj`'s placement or naming `obj` (so the door he looks at says why no pose shows)."""
+    if obj is None or obj.type != 'MESH' or not obj.get("avp_blender_plugin_source_text"):
+        return []
+    found = []
+    for other in [obj] + [o for o in _level_meshes(obj) if o is not obj]:
+        if other is not obj:
+            match = _POSE_NAME.fullmatch(other.name)
+            if match is None or (other.get(_PLACEMENT) != obj.get(_PLACEMENT) and match.group("door").lower() != obj.name.lower()):
+                continue
+        words = unpaired_pose_words(other)
+        if words is not None:
+            found.append((other, words))
+    return found
 
 
 # ----------------------------------------------------------- export entry points
@@ -385,8 +461,37 @@ def _pose_object_problem(obj, saved):
         return "was moved, rotated or scaled; a pose is exported from its vertices, not its transform"
     if [[m.name, m.type] for m in obj.modifiers] != saved["modifiers"]:
         return "has changed modifiers"
+    if "topology_signature" in saved:
+        # its faces and edges, without the materials: the game shows every pose with the door's own faces and textures (chunk_load.cpp
+        # copies the first pose's items and textures to every pose), so a pose's materials never stop it (pose_texture_words says so
+        # when they differ). The owner's BaseHub_MORPH, 11-29, was refused here for his pasted copies of the door's two materials
+        if mesh_signature(obj.data, include_uv=False, include_material=False) != saved["topology_signature"]:
+            return "has changed faces or edges; a pose keeps the door's faces (only its points may move)"
+        return None
     if "uv_signature" not in saved or mesh_signature(obj.data, include_uv=False) != saved["uv_signature"]:
+        # an older snapshot, with no topology of its own: its check takes the materials in too
         return "has changed faces, edges or materials; a pose keeps the door's topology (only its vertices may move)"
+    return None
+
+
+def pose_texture_words(obj, saved):
+    """Words when a pose shows other textures than its door's (a slot holding another material than the door's had, Blender's copies of a
+    material counted as it, or a face moved to another slot), or None. Only said, never a refusal: its points are exported all the same."""
+    from .material_copies import counted_name, counted_saved_name
+    names, indices = saved.get("material_names"), saved.get("material_indices")
+    if not isinstance(names, list) or not isinstance(indices, list):
+        return None   # an older snapshot: its own check, with the materials, has decided
+    mine = [counted_name(material) for material in obj.data.materials]
+    doors = [counted_saved_name(name) for name in names]
+    shows = "its points are exported, and in the game it shows the door's own textures, as every pose does"
+    for slot in range(max(len(mine), len(doors))):
+        holds = mine[slot] if slot < len(mine) else ""
+        door_holds = doors[slot] if slot < len(doors) else ""
+        if holds != door_holds:
+            return (f"its textures aren't the door's (its slot {slot + 1} holds {holds or 'nothing'}, the door's "
+                    f"{door_holds or 'nothing'}): {shows}")
+    if [polygon.material_index for polygon in obj.data.polygons] != indices:
+        return f"a face of it holds another material slot than the door's: {shows}"
     return None
 
 
@@ -403,8 +508,9 @@ def export_first_pose(original, result, tree, nodes, objects, obj, saved, object
     return True
 
 
-def export_stored_pose(original, result, nodes, objects, record, pose, scale, skipped):
-    """Vertex moves of a stored second pose (SUBSHAPE). Returns True when something was written."""
+def export_stored_pose(original, result, nodes, objects, record, pose, scale, skipped, warnings=None):
+    """Vertex moves of a stored second pose (SUBSHAPE). Returns True when something was written; a pose with other textures than the
+    door's is said so in `warnings`."""
     target, owner_offset = pose.get(PROP_TARGET), pose.get(PROP_OWNER)
     node = nodes.get(target)
     saved = (record.get("poses") or {}).get(str(target))
@@ -421,6 +527,7 @@ def export_stored_pose(original, result, nodes, objects, record, pose, scale, sk
     changes = moved_points(pose, saved, points_of(original, node), scale, inverse, pose.name)
     if not changes:
         return False
+    _say_textures(pose, saved, warnings)
     write_points(original, result, node, "sub", changes, pose.name, False)
     if shape is not None:
         # the door's own radius and extents cover its poses too
@@ -430,8 +537,15 @@ def export_stored_pose(original, result, nodes, objects, record, pose, scale, sk
     return True
 
 
-def export_new_pose(original, tree, nodes, objects, record, door, copy, scale, skipped):
-    """A copy of a door named <door>_MORPH with moved vertices: (REBSHAPE offset, SHPMORPH bytes) to put into the door's shape, or None."""
+def _say_textures(pose, saved, warnings):
+    words = pose_texture_words(pose, saved)
+    if words is not None and warnings is not None:
+        warnings.append(f"{pose.name}: {words}")
+
+
+def export_new_pose(original, tree, nodes, objects, record, door, copy, scale, skipped, warnings=None):
+    """A copy of a door named <door>_MORPH with moved vertices: (REBSHAPE offset, SHPMORPH bytes) to put into the door's shape, or None.
+    A copy with other textures than the door's is said so in `warnings`."""
     offset = door.get("avp_blender_plugin_object_chunk_offset")
     saved = (record.get("placements") or {}).get(str(offset))
     shape = nodes.get(door.get("avp_blender_plugin_shape_chunk_offset"))
@@ -458,6 +572,7 @@ def export_new_pose(original, tree, nodes, objects, record, door, copy, scale, s
     if not changes:
         skipped.append(f"{copy.name}: no vertex differs from {door.name}, so there is nothing to open or close")
         return None
+    _say_textures(copy, saved, warnings)
     points = [tuple(point) for point in base_points]
     for index, new in changes.items():
         points[index] = new

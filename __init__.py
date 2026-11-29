@@ -31,6 +31,48 @@ classes = (_operator.classes + _panels.classes + _lighting.classes + _textures.c
            + _uv_textures.classes + _texture_import.classes + (EXPORT_OT_avp_blender_plugin,) + _scratch_ui.classes)
 
 
+def _play_saved_tracks():
+    """A level saved by an older add-on plays its tracks when opened (track_import.play_on_open), as the import's "Animate Level Tracks"
+    says: the import dialog's last settings (its default when it hasn't been used: on, 60 frames a second). Anything that goes wrong is
+    logged, and the file stays open as it was."""
+    settings = bpy.context.window_manager.operator_properties_last("import_scene.avp_blender_plugin")
+    animate = True if settings is None else settings.animate_objects
+    fps = 60 if settings is None else settings.animation_fps
+    if not animate:
+        return
+    from .track_import import opening_report, play_on_open
+    from .utils import log
+    report = []
+    for scene in bpy.data.scenes:
+        try:
+            result = play_on_open(scene, fps)
+            for words in result[4]:
+                log.warning(words)
+            report += opening_report(result)
+        except (ValueError, RuntimeError, KeyError, TypeError) as error:
+            log.error("Level tracks on opening, scene %s: %s", scene.name, error)
+            report.append(f"Level tracks on opening, scene {scene.name}: {error}")
+    if report:
+        _show_on_screen("Level tracks", report)
+
+
+def _show_on_screen(title, lines):
+    """A pop-up with the lines, where he sees them (Vasquez's SHOULD 2 on 8a373eb: they were only in the console log), once the opened
+    file's window is up. A run without a window (background) has none to show."""
+    if bpy.app.background:
+        return
+    # at most 20 lines on the screen (Vasquez's NIT on 1959c98: a level with many tracks would fill it); the rest are in the console's log
+    shown = list(lines[:20]) + ([f"and {len(lines) - 20} more in the console"] if len(lines) > 20 else [])
+
+    def show():
+        window_manager = bpy.context.window_manager
+        if window_manager is not None and window_manager.windows:
+            window_manager.popup_menu(lambda menu, _context: [menu.layout.label(text=line[:200]) for line in shown], title=title, icon='INFO')
+        return None
+
+    bpy.app.timers.register(show, first_interval=0.5)
+
+
 @bpy.app.handlers.persistent
 def _clear_sources_after_load(*args):
     _panels.stop_door_playback(restore=False)
@@ -40,6 +82,7 @@ def _clear_sources_after_load(*args):
     _texture_import.clear_root_approvals()
     _scratch_ui.clear_packs()
     _uv_textures.start()
+    _play_saved_tracks()
 
 
 def register():

@@ -76,12 +76,9 @@ def make_row(data):
     leaves = [child for child in door.children if child.type == 'MESH']
     assert len(leaves) == 1, f"Place Door made {len(leaves)} leaves"
     leaves[0].name = "d_door leaf"
-    # his Door's preset is OPEN (Frost, 2026-11-28); testbase's is shut, so e_room is out of sight until it opens. And unlocked, so it
-    # opens when someone walks up to it (his Locked defaults to on, and a locked door ignores "Opens on approach": placeables.py's
-    # rif_module_door_locked); the walk through it is M2-6's
-    door.rif_module_door_open = False
-    door.rif_module_door_locked = False
-    door.rif_module_door_proximity = True
+    # the door is left as Place Door makes it: SHUT and UNLOCKED, opening on approach (the owner's ruling, 11-28 16:4x; scratch/ui.py
+    # _his_schema). So e_room is out of sight until it opens, and test_scratch_testbase's check 3 reads Place Door's own settings in the
+    # written file. (Until 11-29 this set the three itself, as Place Door gave his Add > AvP > Door's preset: open, and locked.)
 
     for name, (x, y) in ROOM_MIDDLES.items():
         lamp = bpy.data.objects.new(f"{name}_light", bpy.data.lights.new(f"{name}_light", 'POINT'))
