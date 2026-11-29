@@ -100,13 +100,18 @@ def _his_schema(obj, kind):
         obj.rif_object_type = 'MODULE'
         return
     if kind == DOOR:
-        # his Door (placeables.py "module_door": a module with rif_module_door and rif_module_door_open on). Those two are registered
-        # inside his register_placeables(), which the port brings in with Drake's M2-1; until it does, the door is a plain module, and
-        # the panel says so (door_settings_ready)
+        # his Door (placeables.py "module_door": a module with rif_module_door on). Its settings are registered inside his
+        # register_placeables(), which the port brings in with Drake's M2-1; until it does, the door is a plain module, and the panel
+        # says so (door_settings_ready).
+        # SHUT and UNLOCKED, opening when someone walks up to it (the owner's ruling, 11-28 16:4x). His own Add > AvP > Door makes it
+        # open, and his Locked defaults to on, and a locked door ignores "Opens on approach" (Objsetup.cpp:1831, 1919): it would sit
+        # still until a switch opened it. All three can be changed in the N panel.
         obj.rif_object_type = 'MODULE'
         if door_settings_ready():
             obj.rif_module_door = True
-            obj.rif_module_door_open = True
+            obj.rif_module_door_open = False
+            obj.rif_module_door_locked = False
+            obj.rif_module_door_proximity = True
         return
     his = _HIS_KIND[kind]
     obj[_his_placeables.PLACEABLE_PROP] = his
