@@ -10,6 +10,7 @@ What the game does, at avpx 0de2af86 (and in Rebellion's AvP_Classic.exe, the sa
   pool block of 180-byte sections, mempool.cpp).
 """
 import math
+import time
 import unittest
 
 from avp_blender_plugin import track_math as tm
@@ -112,7 +113,7 @@ class Fitter(unittest.TestCase):
     def test_a_spin_is_split_under_180_degrees_and_exact(self):
         samples = sampled(lambda s: ((0, 0, 0), turn_about((0, 1, 0), 120 * s)), 3)   # 360 degrees in 3 s, constant speed
         track = tm.fit(samples)
-        self.assertEqual(len(track.sections), 3)   # 3 x 120 degrees: a steady spin is exact in sections of any size under 180
+        self.assertEqual(len(track.sections), 3)   # each under 180 degrees (track_math.MOST_TURN_IN_A_SECTION): a steady spin is exact at any size
         for section in track.sections:
             self.assertLess(angle_between(section.quat_start, section.quat_end), 180)
         self.assertFollows(track, samples)
@@ -137,6 +138,15 @@ class Fitter(unittest.TestCase):
         samples = sampled(lambda s: ((math.sin(s * 300) * 5000, 0, 0), turn_about((0, 1, 0), 0)), 120, fps=60)
         with self.assertRaises(ValueError):
             tm.fit(samples, most_sections=10)
+
+    def test_an_arc_round_an_offset_pivot_is_one_section_with_that_offset(self):
+        # a door: the object 1.5 m from a pivot that stays still, 90 degrees in a second. The game stores it as ONE section with that
+        # offset; fitted with the same offset it comes back as one, and without it (the object's own origin as the pivot) it can't
+        door = tm.Track(sections=[tm.Section(turn_about((0, 1, 0), 0), turn_about((0, 1, 0), 90), (0, 0, 0), (0, 0, 0), (1500, 0, 0), 65536)])
+        samples = tm.track_samples(door, 60)
+        self.assertEqual(len(tm.fit(samples, offset=(1500, 0, 0)).sections), 1)
+        self.assertGreater(len(tm.fit(samples).sections), 1)
+        self.assertFollows(tm.fit(samples, offset=(1500, 0, 0)), samples)
 
     def test_a_smooth_tracks_own_motion_comes_back_smooth_in_as_few_sections(self):
         # five sections of the game's own smooth track (a curving path, turning as it goes), played at 60 frames a second, fitted again
@@ -204,6 +214,42 @@ class BlenderKeys(unittest.TestCase):
         keys, samples = self.check(tm.Track(sections=[section]))
         self.assertGreater(len(keys), 2)
         self.assertLess(len(keys), len(samples))
+
+
+class HowLongATrackMayBe(unittest.TestCase):
+    """Vasquez's MEDIUM on 8a373eb (11-29), measured: a track is sampled at every frame of its length, at import and on every .blend
+    opened, and a section's time is any int32 (32,767 s). One such section took about 2 minutes and 0.8 GB before any pose; 4,096 of them
+    can never finish, so a crafted level hangs Blender as it opens. The length is now checked first, from the sections' own times."""
+
+    def test_one_int32_section_is_refused_at_once_before_any_sampling(self):
+        section = tm.Section(turn_about((0, 1, 0), 0), turn_about((0, 1, 0), 90), (0, 0, 0), (0, 0, 0), (0, 0, 0), 2 ** 31 - 1)
+        track = tm.Track(sections=[section])
+        started = time.perf_counter()
+        with self.assertRaises(ValueError) as refused:
+            tm.check_length(track)
+        with self.assertRaises(ValueError):
+            tm.track_samples(track, 60)   # the sampler checks it too, so nothing reaches it unchecked
+        self.assertLess(time.perf_counter() - started, 1.0, "refused at once, not after sampling")
+        self.assertIn("s, more than the", str(refused.exception))
+
+    def test_the_bound_keeps_every_ordinary_stock_track(self):
+        # MEASURED 11-29 over the 663 stock tracks: the longest but two is 54 s (Genshd1 radar01/02); two outliers, Temple_M distant
+        # (20,008.5 s) and Furyall outsideA (5,000.7 s), aren't played here, in words, and keep their own bytes
+        self.assertGreaterEqual(tm.MOST_TRACK_SECONDS, 10 * 54)
+        self.assertLess(tm.MOST_TRACK_SECONDS, 5000)
+        long_enough = tm.Track(sections=[tm.Section(turn_about((0, 1, 0), 0), turn_about((0, 1, 0), 0), (0, 0, 0), (0, 0, 0), (0, 0, 0),
+                                                    54 * tm.FIXED)])
+        tm.check_length(long_enough)   # no refusal
+
+    def test_a_level_may_play_so_many_seconds_of_tracks_in_all(self):
+        # MEASURED 11-29: the stock level with the most played seconds is Area52, 402 s; the budget is 1,200
+        budget = tm.TrackBudget()
+        self.assertEqual(budget.left, tm.MOST_LEVEL_TRACK_SECONDS)
+        self.assertGreaterEqual(tm.MOST_LEVEL_TRACK_SECONDS, 2 * 402)
+        self.assertTrue(budget.take(500 * tm.FIXED))
+        self.assertTrue(budget.take(500 * tm.FIXED))
+        self.assertFalse(budget.take(300 * tm.FIXED), "over the level's budget: not taken")
+        self.assertEqual(budget.left, tm.MOST_LEVEL_TRACK_SECONDS - 1000)
 
 
 if __name__ == "__main__":

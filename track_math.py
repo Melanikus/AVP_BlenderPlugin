@@ -27,11 +27,29 @@ import math
 FIXED = 65536                 # one second, and one, in the game's 16.16 numbers
 SHORTEST_SECTION = 65         # chunk_object.cpp (AvPx refuses shorter; Rebellion's game hangs on 0)
 MOST_SECTIONS = 5825          # one 1 MiB pool block of 180-byte sections (mempool.cpp); more crashes Rebellion's game
-MOST_TURN_IN_A_SECTION = 120.0  # degrees: under the game's 180 (it always turns the short way), with room; a steady spin is exact at any size
+# HOW LONG A TRACK MAY BE, here (Vasquez's MEDIUM on 8a373eb, 2026-11-29): a track is sampled at every frame of its length, at import and
+# on every .blend opened, and a level's section time is any int32 (32,767 s). One such section took about 2 minutes and 0.8 GB; 4,096 of
+# them never finish, so a crafted level would hang Blender as it opens. MEASURED 11-29 over the 663 stock tracks: the longest but two is
+# 54 s (Genshd1 radar01/02), the 99th percentile 40 s, the median 3 s; two outliers, Temple_M distant (20,008.5 s) and Furyall outsideA
+# (5,000.7 s), are not played here, in words, and their bytes are written back as they are. The stock level with the most played seconds
+# is Area52, 402 s. So a track may last 600 s, and a level's played tracks 1,200 s in all: opening is then a few seconds at worst
+MOST_TRACK_SECONDS = 600
+MOST_LEVEL_TRACK_SECONDS = 1200
+# Degrees a section may turn: under the game's 180 (it always turns the short way). Rebellion's own tracks turn up to that: of the 1,312
+# sections in the 663 stock tracks, 196 turn over 120, 48 over 175, the largest under 180 is 179.829 (Vaults HDRSWCH) and two are exactly
+# 180 (measured 2026-11-29 with track_import.game_track). At 120, a re-fitted stock track came back split (Genshd1 RAMP-01AB's 173.15).
+# Past the limit's own margin, the direction is held by the in-between samples every fit checks (and Export keeps one at least every 60
+# degrees of turn), so a section can't take the long way round unseen
+MOST_TURN_IN_A_SECTION = 179.9
 FLAG_LOOP = 0x1
 FLAG_PLAYING_AT_START = 0x2
 FLAG_BACK_AND_FORTH = 0x4
 FLAG_SMOOTH = 0x8
+TICK_FLAGS = FLAG_LOOP | FLAG_PLAYING_AT_START | FLAG_BACK_AND_FORTH | FLAG_SMOOTH
+# A track WITHOUT this bit holds its turns in an older form: the game's reader rewrites both turns of every section, then sets it
+# (avpx 0de2af86 win95/chunk_object.cpp:1045-1062; Open Inteng's UpgradeOldTrack does the same). Every stock track has it (663 of 663), and
+# every track written here gets it, so the game reads the turns exactly as written.
+FLAG_QUAT_SORTED = 0x80000000
 TOLERANCE_MM = 1.0            # the owner's "fewest that match": every frame within 1 mm ...
 TOLERANCE_DEGREES = 0.1       # ... and 0.1 degree of what Blender shows
 
@@ -79,6 +97,12 @@ def rotate(q, v):
 def quat_from_file(xyzw):
     x, y, z, w = xyzw
     return (w, x, y, z)
+
+
+def upgrade_old_turn(xyzw):
+    """An old-form turn (a track without FLAG_QUAT_SORTED) in today's form, as the game's reader makes it (chunk_object.cpp:1048-1052)."""
+    x, y, z, w = xyzw
+    return (-w, x, y, -z)
 
 
 def quat_to_file(q):
@@ -286,16 +310,23 @@ def _continuous(turns):
     return out
 
 
-def _linear_section(samples, i, j):
+ZERO = (0.0, 0.0, 0.0)
+
+
+def _linear_section(samples, i, j, offset=ZERO):
+    """A linear section from sample i to sample j. With an offset the object sits `offset` from a pivot (turned with it), as the game's
+    own tracks often do (a door round its hinge): the pivot is the place less the turned offset, so an arc round a still pivot is one section."""
     (ti, pi, qi), (tj, pj, qj) = samples[i], samples[j]
-    return Section(quat_start=qi, quat_end=qj, pivot_start=pi, pivot_end=pj, offset=(0.0, 0.0, 0.0), time=tj - ti)
+    oi, oj = rotate(qi, offset), rotate(qj, offset)
+    return Section(quat_start=qi, quat_end=qj, pivot_start=tuple(pi[a] - oi[a] for a in range(3)),
+                   pivot_end=tuple(pj[a] - oj[a] for a in range(3)), offset=tuple(float(v) for v in offset), time=tj - ti)
 
 
-def _linear_fits(samples, i, j, millimetres, degrees):
+def _linear_fits(samples, i, j, millimetres, degrees, offset=ZERO):
     # (a millionth of a degree over is still the limit: a turn of exactly 120 measures 120.0000001 in floats)
     if angle_degrees(samples[i][2], samples[j][2]) > MOST_TURN_IN_A_SECTION + 1e-6:
         return False
-    section = _linear_section(samples, i, j)
+    section = _linear_section(samples, i, j, offset)
     t0 = samples[i][0]
     for k in range(i + 1, j):
         place, turn = section_pose(section, (samples[k][0] - t0) / section.time)
@@ -321,29 +352,30 @@ def _worst(track, samples, millimetres, degrees):
     return worst, where
 
 
-def _fit_linear(samples, last, flags, millimetres, degrees):
+def _fit_linear(samples, last, flags, millimetres, degrees, offset=ZERO):
     """The longest linear section from each sample that still fits: gallop out, then halve back."""
     boundaries = [0]
     i = 0
     while i < last:
         good, step = i + 1, 1
-        while good + step <= last and _linear_fits(samples, i, good + step, millimetres, degrees):
+        while good + step <= last and _linear_fits(samples, i, good + step, millimetres, degrees, offset):
             good += step
             step *= 2
         bad = min(good + step, last + 1)
         while bad - good > 1:
             middle = (good + bad) // 2
-            if _linear_fits(samples, i, middle, millimetres, degrees):
+            if _linear_fits(samples, i, middle, millimetres, degrees, offset):
                 good = middle
             else:
                 bad = middle
         boundaries.append(good)
         i = good
-    return Track(sections=[_linear_section(samples, boundaries[k], boundaries[k + 1]) for k in range(len(boundaries) - 1)],
+    return Track(sections=[_linear_section(samples, boundaries[k], boundaries[k + 1], offset) for k in range(len(boundaries) - 1)],
                  flags=flags & ~FLAG_SMOOTH)
 
 
-def fit(samples, smooth=False, flags=0, millimetres=TOLERANCE_MM, degrees=TOLERANCE_DEGREES, most_sections=MOST_SECTIONS, hint=None):
+def fit(samples, smooth=False, flags=0, millimetres=TOLERANCE_MM, degrees=TOLERANCE_DEGREES, most_sections=MOST_SECTIONS, hint=None,
+        offset=ZERO):
     """The fewest sections whose play, by the game's own interpolation, stays within the tolerance of every sample.
 
     samples: (time in 16.16 seconds, place, turn) at every frame of the motion, times rising. Sections start and end on samples, so the
@@ -358,7 +390,9 @@ def fit(samples, smooth=False, flags=0, millimetres=TOLERANCE_MM, degrees=TOLERA
     turns = _continuous([qnormal(turn) for _, _, turn in samples])
     samples = [(time, tuple(float(c) for c in place), turn) for (time, place, _), turn in zip(samples, turns)]
     last = len(samples) - 1
-    track = _fit_linear(samples, last, flags, millimetres, degrees)
+    # linear sections keep the object's offset from its pivot (a track from the level keeps its own); the game's smooth spline ignores
+    # any offset (track.cpp:686-703), so a smooth track is fitted on the places themselves
+    track = _fit_linear(samples, last, flags, millimetres, degrees, offset)
     if smooth and last >= 3:
         # The game's spline passes through every knot, but halves the speed at the first and last (it repeats the end pivot, track.cpp:
         # 610-627), so a steady motion needs dense knots at its ends. Start from the track's own knots (the hint: an unchanged smooth track
@@ -442,8 +476,33 @@ def choose_keys(times, places, turns, required=(), units_per_mm=1.0, millimetres
     return keys, turns
 
 
+def check_length(track):
+    """ValueError, in words, for a track longer than a track may be here (MOST_TRACK_SECONDS). Its sections' times are summed, nothing
+    sampled, so a hostile length costs nothing to refuse."""
+    total = track.total_time()
+    if total > MOST_TRACK_SECONDS * FIXED:
+        raise ValueError(f"it lasts {total / FIXED:.0f} s, more than the {MOST_TRACK_SECONDS} s a track is played here")
+
+
+class TrackBudget:
+    """The seconds of track one level may still play (MOST_LEVEL_TRACK_SECONDS in all): take() says whether a track of that length fits,
+    and takes it when it does."""
+
+    def __init__(self, seconds=MOST_LEVEL_TRACK_SECONDS):
+        self.left = seconds
+
+    def take(self, total_time):
+        seconds = total_time / FIXED
+        if seconds > self.left:
+            return False
+        self.left -= seconds
+        return True
+
+
 def track_samples(track, fps):
-    """(time, place, turn) at every frame of a track played once, for drawing it in Blender and for checking."""
+    """(time, place, turn) at every frame of a track played once, for drawing it in Blender and for checking. Refused first (check_length)
+    for a track longer than one may be here, so no caller can sample an unbounded length."""
+    check_length(track)
     total = track.total_time()
     frames = int(math.floor(total * fps / FIXED))
     times = [int(round(k * FIXED / fps)) for k in range(frames + 1)]

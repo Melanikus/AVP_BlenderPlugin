@@ -112,7 +112,14 @@ def needs_rebuild(obj, saved):
         same_points = coordinate_bytes(mesh)[:counts[0] * 12] == baseline_coordinates(saved, counts[0], obj.name)
         added_both = current[0] > counts[0] and current[2] > counts[2]
         return not (whole and same_points and added_both)
-    return False
+    # MORE THAN ONE POINT MOVED, nothing added or taken away: the vertex path writes exactly one moved point, so this takes it whole (the
+    # owner's Stranded_base3a, 11-28 23:46: 2 points moved, and Export refused "exactly one moved vertex"). Not when the object itself moved:
+    # a whole-mesh shift that only moves the origin is the centre edit's own smaller write (vertex_export._origin_move), as before
+    if [value for row in obj.matrix_world for value in row] != saved.get("matrix"):
+        return False
+    before = struct.iter_unpack("<3f", baseline_coordinates(saved, counts[0], obj.name))
+    now = struct.iter_unpack("<3f", coordinate_bytes(mesh))
+    return sum(1 for point, was in zip(now, before) if point != was) > 1
 
 
 class _Source:

@@ -40,14 +40,35 @@ def _play_saved_tracks():
     fps = 60 if settings is None else settings.animation_fps
     if not animate:
         return
-    from .track_import import play_on_open
+    from .track_import import opening_report, play_on_open
     from .utils import log
+    report = []
     for scene in bpy.data.scenes:
         try:
-            for words in play_on_open(scene, fps)[4]:
+            result = play_on_open(scene, fps)
+            for words in result[4]:
                 log.warning(words)
+            report += opening_report(result)
         except (ValueError, RuntimeError, KeyError, TypeError) as error:
             log.error("Level tracks on opening, scene %s: %s", scene.name, error)
+            report.append(f"Level tracks on opening, scene {scene.name}: {error}")
+    if report:
+        _show_on_screen("Level tracks", report)
+
+
+def _show_on_screen(title, lines):
+    """A pop-up with the lines, where he sees them (Vasquez's SHOULD 2 on 8a373eb: they were only in the console log), once the opened
+    file's window is up. A run without a window (background) has none to show."""
+    if bpy.app.background:
+        return
+
+    def show():
+        window_manager = bpy.context.window_manager
+        if window_manager is not None and window_manager.windows:
+            window_manager.popup_menu(lambda menu, _context: [menu.layout.label(text=line[:200]) for line in lines], title=title, icon='INFO')
+        return None
+
+    bpy.app.timers.register(show, first_interval=0.5)
 
 
 @bpy.app.handlers.persistent
