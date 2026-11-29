@@ -9,6 +9,7 @@ from mathutils import Vector
 
 from .geometry import extract_polygons, extract_uvs, quat_to_mat
 from .level_validation import check_geometry_range, read_level
+from .material_copies import original_of
 from .utils import log
 from .vertex_export import (
     baseline_coordinates, coordinate_bytes, mesh_signature,
@@ -120,7 +121,8 @@ def _new_material(obj, polygon, saved, polygons, text, bitmaps):
     from .texture_picker import catalogue
     if not 0 <= polygon.material_index < len(obj.data.materials):
         raise ValueError("New face has no existing-RIM material; choose one with the picker")
-    material = obj.data.materials[polygon.material_index]
+    # Blender's copy of a level material (a pasted module's ".003", its picture a copy too) is that material (material_copies.py)
+    material = original_of(obj.data.materials[polygon.material_index])
     if material is None:
         raise ValueError("New face has an empty material; choose an existing RIM")
     bitmap = material.get("avp_blender_plugin_picker_bitmap")

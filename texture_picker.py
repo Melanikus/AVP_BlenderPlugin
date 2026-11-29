@@ -11,6 +11,7 @@ import bpy.utils.previews
 from .avp_fields import classify, object_source
 from .geometry import extract_polygons
 from .level_validation import read_level
+from .material_copies import counted_name, counted_saved_name
 from .materials import apply_matchimg_rule, get_material
 from .memory_textures import MemoryTextures, MAX_IMAGE_MEMORY
 from .raw_rif import source_from_text, walk_tree, reader_boundary
@@ -105,7 +106,9 @@ def _expected_texture_state(obj, saved, edits):
     if mesh_signature(mesh, include_uv=False, include_material=False) != saved["topology_signature"]:
         raise ValueError("Topology or UV layer changed; re-import before assigning textures")
     original_names = saved["material_names"]
-    if [m.name if m else "" for m in mesh.materials[:len(original_names)]] != original_names:
+    # a slot holding Blender's copy of its own material (a pasted module's ".003") is that material (material_copies.py)
+    if ([counted_name(m) for m in mesh.materials[:len(original_names)]]
+            != [counted_saved_name(name) for name in original_names]):
         raise ValueError("Original material slots changed; undo them before assigning textures")
     for material in list(mesh.materials)[len(original_names):]:
         if material is None or material.get("avp_blender_plugin_picker_source") != obj["avp_blender_plugin_source_text"]:

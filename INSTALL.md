@@ -506,7 +506,27 @@ and `<door>_MORPH` closed (hidden). In the panel **AvP Door Poses**:
 To make a door from a module: duplicate the module in place, rename the copy
 `<module>_MORPH`, move its vertices to where the door is closed, then export
 on its own. **AvP Door Poses** shows the copy as **(new: the next export adds
-it)** until then.
+it)** until then. Capitals don't count in the name: `Stranded_Base_MORPH` is
+the pose of `Stranded_base`. A copy named `..._MORPH` that is no door's pose
+(a letter off, a copy of another module, or named for a placed object) is
+said so, with the door it names or the one it is a copy of, both in **AvP
+Door Poses** (on the copy, and on that door) and in Export's report.
+
+A pose is only its points: the game shows every pose with the door's own faces
+and textures. A copy made with Ctrl+C / Ctrl+V gets its own copies of the
+door's materials and pictures (`<material>.001`, `.002` ...); they show the
+same game textures, and the pose exports with them. A pose given really other
+textures still exports its points, and Export says it shows the door's
+textures. When it writes a new pose, Export's last line says so:
+**`<door>`'s closed pose written from `<door>_MORPH`**.
+
+The same holds for every module: a module given Blender's copies of the
+level's own materials (same game texture, same pixels) exports as with the
+originals, and nothing new is written for them. A copy you painted on is a
+texture of your own. To tidy the file, click **Use the original textures** in
+the object's AvP panel (it shows when the object holds such copies): every
+object of the level gets the level's own materials back, and **File > Clean
+Up > Purge Unused Data** removes the copies.
 
 Messages you may see on export:
 
@@ -514,10 +534,14 @@ Messages you may see on export:
 |---|---|
 | **`<door>`: a door pose is being previewed or played; click Base shape first** | Click **Base shape** in **AvP Door** (or let **Play door** finish), then export. |
 | **`<pose>`: was moved, rotated or scaled; a pose is exported from its vertices, not its transform** | Undo the object move; move the pose's vertices in Edit Mode instead. |
-| **`<pose>`: has changed faces, edges or materials; a pose keeps the door's topology** | Undo the change. Only vertices may move; edit textures on the door. |
+| **`<pose>`: has changed faces or edges; a pose keeps the door's faces** (a level imported by a much older version of the add-on: **has changed faces, edges or materials**) | Undo the change. Only vertices may move. |
+| **`<pose>`: its textures aren't the door's ...: its points are exported** (a warning) | Nothing to undo: the game shows every pose with the door's own textures. To see that in Blender too, give the pose the door's materials. |
 | **`<copy>`: `<door>` already has a second pose; edit that one** | Delete the copy and edit the hidden `<door>_MORPH`. |
 | **`<copy>`: `<door>` is a placed object; the game uses a second pose only for modules** | Only modules open and close in the game. Delete the copy. |
 | **`<copy>`: no vertex differs from `<door>`** | Move the copy's vertices to the closed position first. |
+| **`<copy>`: no door is named `<name>`: did you mean `<door>`?** | Rename the copy as it says: `<door>_MORPH`. |
+| **`<copy>`: `<door>` is a door, but this copy isn't at its place: it is a copy of `<module>`** | The copy was made from another module. Delete it, copy `<door>` itself and name that copy `<door>_MORPH`. |
+| **`<copy>`: `<name>` is not a door: it is a placed object** | Only a module opens and closes in the game. Delete the copy, or rename it for the module it is a copy of. |
 | **Export a new second pose on its own** | Export the other edits first, then the new door. |
 
 ---
@@ -1005,7 +1029,8 @@ collections it had created.
 | **`<name>`: object transform or modifiers changed; use Edit Mode to move a vertex (or move only the origin, e.g. Set Origin, to recentre the shape)** | Undo the move, rotation, scale or modifier change on the object. Moving only the origin, with the mesh staying where it was, is the one allowed change: see [Move a module's centre](#move-a-modules-centre). |
 | **`<name>`: shape-key edits are not supported by vertex export** | Remove the shape keys. |
 | **Add new geometry in Edit Mode to an existing module, not as a separate object** | Delete the new object and add the faces to a module in Edit Mode. |
-| **Imported geometry was added or removed; vertex-only export cannot save that** or **`<name>`: missing or duplicated preserved placement** | Undo the deleted or duplicated mesh, or re-import. |
+| **Imported geometry was added or removed; vertex-only export cannot save that** or **`<name>`: missing preserved placement** | Undo the deleted or duplicated mesh, or re-import. |
+| **`<copy>` and `<module>` are one module of the level (one is a copy of the other): Export can't add a module to a level** | Delete the copy. To make a door's closed pose, name its copy `<door>_MORPH` instead. |
 | **`<name>`: moving game markers is not supported by vertex export** or **`<name>`: editing `<kind>` markers is not supported by vertex export** | Put the marker back with Undo. |
 | **`<name>`: the source shape is shared by other placements** or **`<name>`: shared shapes cannot be changed for one placement without changing other chunks** | This shape can't be exported; undo the change. |
 | **`<name>`: external/morph/animated shapes are not supported in this vertex case** or **`<name>`: animated textures are not supported** | This shape can't be exported with this kind of edit; undo the change. |
