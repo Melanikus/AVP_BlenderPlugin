@@ -90,10 +90,15 @@ class TrackOpen(unittest.TestCase):
     def setUpClass(cls):
         cls.copy = PROOF / "opened.blend"
         shutil.copyfile(OLD_BLEND, cls.copy)
-        bpy.ops.wm.open_mainfile(filepath=str(cls.copy), load_ui=False)   # read once to note his two levers as he saved them
-        cls.his_keys = motion(bpy.data.objects[HIS_KEYED])
-        cls.his_place = tuple(bpy.data.objects[HIS_MOVED].matrix_world.translation)
-        cls.keyed_before = {o.name for o in level_objects() if o.get(ti.PROP)}
+        # read once WITHOUT this add-on's load handler, to note the file as he saved it: his two levers, and nothing keyed by us
+        bpy.app.handlers.load_post.remove(addon._clear_sources_after_load)
+        try:
+            bpy.ops.wm.open_mainfile(filepath=str(cls.copy), load_ui=False)
+            cls.his_keys = motion(bpy.data.objects[HIS_KEYED])
+            cls.his_place = tuple(bpy.data.objects[HIS_MOVED].matrix_basis.translation)
+            cls.keyed_before = {o.name for o in level_objects() if o.get(ti.PROP)}
+        finally:
+            bpy.app.handlers.load_post.append(addon._clear_sources_after_load)
         cls.said = opened(cls.copy)
         cls.played = played_names()
         cls.keyed = {o.name for o in level_objects() if o.get(ti.PROP)}

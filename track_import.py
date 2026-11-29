@@ -159,6 +159,41 @@ def key_track(obj, track, head, scale, rest, fps, frame_zero):
     return len(keys)
 
 
+def _saved_rest(placements, node):
+    """The object's matrix as the level's record keeps it (its place at import, or at the last Export), or None."""
+    saved = placements.get(str(node.offset))
+    if not isinstance(saved, dict) or len(saved.get("matrix", ())) != 16:
+        return None
+    return Matrix([saved["matrix"][row * 4:row * 4 + 4] for row in range(4)])
+
+
+def _play(obj, raw, owner, rest, scale, fps, frame_zero, words):
+    """Keys one object's track and writes its record. Returns the frame its track ends at, or None when its track can't be played."""
+    node, track_node, head_node = owner
+    try:
+        track = game_track(raw, track_node)
+        head = placement(raw, head_node)
+    except ValueError as error:
+        words.append(f"{obj.name}: its track is not played here: {error}")
+        return None
+    count = key_track(obj, track, head, scale, rest, fps, frame_zero)
+    obj[PROP] = json.dumps({"chunk": track_node.offset, "object": node.offset, "flags": track.flags,
+                            "timer_start": track.timer_start, "fps": fps, "frame_zero": frame_zero,
+                            "sections": len(track.sections), "smooth": track.smooth, "keys": count})
+    obj[PROP + "_fingerprint"] = fingerprint(obj)
+    return frame_zero + (track.total_time() - track.timer_start) * fps / tm.FIXED
+
+
+def _set_scene_time(scene, fps, longest, words):
+    """The scene runs at the tracks' rate, long enough for the longest, from its first frame."""
+    if scene.render.fps != fps or scene.render.fps_base != 1.0:
+        words.append(f"Scene frame rate set to {fps} a second, the rate the tracks are keyed at")
+    scene.render.fps = fps
+    scene.render.fps_base = 1.0
+    scene.frame_end = max(scene.frame_end, int(longest + 0.999))
+    scene.frame_set(scene.frame_start)
+
+
 def import_tracks(scene, text, collection, fps):
     """Plays every track the game would play, on its own object. Returns (objects keyed, [words for the report])."""
     raw, tree, record = source_from_text(text)
@@ -173,30 +208,74 @@ def import_tracks(scene, text, collection, fps):
         owner = track_owner(raw, nodes, obj)
         if owner is None:
             continue
-        node, track_node, head_node = owner
-        saved = placements.get(str(node.offset))
-        if not isinstance(saved, dict) or len(saved.get("matrix", ())) != 16:
+        rest = _saved_rest(placements, owner[0])
+        if rest is None:
             continue
-        try:
-            track = game_track(raw, track_node)
-            head = placement(raw, head_node)
-        except ValueError as error:
-            words.append(f"{obj.name}: its track is not played here: {error}")
-            continue
-        rest = Matrix([saved["matrix"][row * 4:row * 4 + 4] for row in range(4)])
-        count = key_track(obj, track, head, scale, rest, fps, frame_zero)
-        obj[PROP] = json.dumps({"chunk": track_node.offset, "object": node.offset, "flags": track.flags,
-                                "timer_start": track.timer_start, "fps": fps, "frame_zero": frame_zero,
-                                "sections": len(track.sections), "smooth": track.smooth, "keys": count})
-        obj[PROP + "_fingerprint"] = fingerprint(obj)
-        keyed += 1
-        longest = max(longest, frame_zero + (track.total_time() - track.timer_start) * fps / tm.FIXED)
+        end = _play(obj, raw, owner, rest, scale, fps, frame_zero, words)
+        if end is not None:
+            keyed += 1
+            longest = max(longest, end)
     if keyed:
-        if scene.render.fps != fps or scene.render.fps_base != 1.0:
-            words.append(f"Scene frame rate set to {fps} a second, the rate the tracks are keyed at")
-        scene.render.fps = fps
-        scene.render.fps_base = 1.0
-        scene.frame_end = max(scene.frame_end, int(longest + 0.999))
-        scene.frame_set(frame_zero)
+        _set_scene_time(scene, fps, longest, words)
     log.info(f"  Level tracks played on their objects: {keyed}")
     return keyed, words
+
+
+def _has_own_motion(obj):
+    """Keys, NLA strips or drivers on the object that aren't a track we keyed: someone's own animation."""
+    data = obj.animation_data
+    return data is not None and (data.action is not None or len(data.nla_tracks) > 0 or len(data.drivers) > 0)
+
+
+def play_on_open(scene, fps):
+    """A level imported and saved by an older add-on, opened now: plays its tracks from the level kept in the file, with no re-import (the
+    owner, 2026-11-29: "everything must work on new versions on already saved .blends"). Left alone, and said so:
+      - an object already keyed by this (its record is on it): nothing is keyed twice;
+      - an object with keys, NLA strips or drivers of its own: that's someone's animation, never touched;
+      - an object moved since the level's record was made (imported, or last exported): keying it from the record's place would put it
+        back where it was.
+    One log line says what was keyed and what was left alone. Returns (keyed, already, [own animation], [moved], [words])."""
+    keyed, already, own, moved, words, longest = 0, 0, [], [], [], 0
+    by_source = {}
+    for obj in scene.objects:
+        name = obj.get("avp_blender_plugin_source_text")
+        if obj.type == 'MESH' and name and obj.get("avp_blender_plugin_pose_target") is None:
+            by_source.setdefault(name, []).append(obj)
+    for name, objects in sorted(by_source.items()):
+        text = bpy.data.texts.get(name)
+        if text is None:
+            continue
+        raw, tree, record = source_from_text(text)
+        scale, placements = record.get("scale"), record.get("placements", {})
+        nodes = {node.offset: node for node in walk_tree(tree)}
+        for obj in sorted(objects, key=lambda o: o.name):
+            owner = track_owner(raw, nodes, obj)
+            if owner is None:
+                continue
+            if obj.get(PROP):
+                already += 1
+                continue
+            if _has_own_motion(obj):
+                own.append(obj.name)
+                continue
+            rest = _saved_rest(placements, owner[0])
+            if rest is None:
+                continue
+            # where it is now, from its own place, turn and size: matrix_basis, not matrix_world, which a file just opened hasn't worked
+            # out yet (in load_post every matrix_world read as no move at all: measured 11-29 on an alpha.5 Genshd1). A parent or a
+            # constraint puts it somewhere else than that, so it counts as moved too
+            if (obj.parent is not None or len(obj.constraints) > 0
+                    or any(abs(a - b) > 1e-5 for row_now, row_then in zip(obj.matrix_basis, rest) for a, b in zip(row_now, row_then))):
+                moved.append(obj.name)
+                continue
+            end = _play(obj, raw, owner, rest, scale, fps, scene.frame_start, words)
+            if end is not None:
+                keyed += 1
+                longest = max(longest, end)
+    if keyed:
+        _set_scene_time(scene, fps, longest, words)
+    if keyed or already or own or moved:
+        log.info(f"Level tracks played on opening {bpy.path.basename(bpy.data.filepath)}: {keyed} keyed; {already} already keyed; "
+                 f"{len(own)} with keys of their own, left alone ({', '.join(own) or 'none'}); {len(moved)} moved since the level was "
+                 f"imported or exported, left alone ({', '.join(moved) or 'none'})")
+    return keyed, already, own, moved, words
