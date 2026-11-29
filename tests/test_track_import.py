@@ -1,7 +1,7 @@
 """Headless real-level proof: THE LEVEL'S TRACKS PLAY 1:1 ON THEIR OWN OBJECTS (Frost, 2026-11-22; the owner: "I wanted those played ... and
 I wanted a 1-1 time conversion based on track/anim length into blender keyframes").
 
-On stock Genshd1 (27 tracks, 6 of them smooth: AvP-docs/tools/frost/retail/stock-track-flags.cjs), imported the editable way (Strict Level
+On stock Genshd1 (27 tracks, 6 of them smooth: the team's tool stock-track-flags.cjs), imported the editable way (Strict Level
 Import, Animate Level Tracks on):
 - every object the game plays a track for is keyed, and nothing else: not a platform lift (the game reads only its travel), not a module;
 - at frames spread over each track, each of a few of its points is where the GAME puts it: P + R x v, with v the point as the level stores
@@ -9,7 +9,9 @@ Import, Animate Level Tracks on):
   within the keys' promise (1 mm, plus 0.1 degree at the point's distance from the object's origin);
 - the scene's first frame is the game's first frame, and the keys run at the game's time (fps x seconds).
 This checks the import against the game's rule for a point, not against the import's own formula.
-Run headlessly with -- <game-data-folder> <proof-folder>, as the other scene proofs (test-blender52.sh, a test profile).
+Run headlessly with -- <game data folder> (only read), as the other scene proofs, in a test profile. It writes only its own proof
+folder, which it prints (tests/_proof_folder.py):
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_track_import.py -- <game data>
 """
 import importlib.util
 import json
@@ -24,7 +26,11 @@ from mathutils import Vector
 
 sys.dont_write_bytecode = True
 args = sys.argv[sys.argv.index("--") + 1:]
-DATA, PROOF = map(Path, args[:2])
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # tests/: the proof folder helper
+from _proof_folder import no_typed_proof_folder, proof_folder
+no_typed_proof_folder(args, "-- <game-data-folder>")
+DATA = Path(args[0])   # the game's data: only read
+PROOF = proof_folder("track-import")
 WORK = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location("avp_blender_plugin", WORK / "__init__.py",
                                             submodule_search_locations=[str(WORK)])

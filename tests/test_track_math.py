@@ -1,7 +1,7 @@
 """THE GAME'S TRACK MATH, and the fitter that writes the fewest sections (Frost, 2026-11-22; the owner: "fewest that match").
 
 track_math.py is plain Python (no bpy), so these run anywhere: in Blender through tests/__init__.py's run_all, or python -m unittest.
-What the game does, at avpx 0de2af86 (and in Rebellion's AvP_Classic.exe, the same code; AvP-docs/review/blendavp-tracks-design.md):
+What the game does, at avpx 0de2af86 (and in Rebellion's AvP_Classic.exe, the same code; the team's design note blendavp-tracks-design.md):
 - a section's turn is a SLERP the short way (track.cpp:459-468 negates quat_end when the dot is below 0), at constant angular speed;
 - its pivot moves LINEARLY at constant speed, and the object sits at pivot + turn x offset (track.cpp:355-380);
 - with flag 0x8 and 3 or more sections, the place is a uniform Catmull-Rom through the pivots (offset ignored; track.cpp:597-703) and the

@@ -3,7 +3,7 @@
 """The game's track (OBJTRAK2) math, in plain Python, and the fitter that writes the fewest sections that match a motion.
 
 Everything here mirrors the game's own code at avpx 0de2af86, which is the same code Rebellion's AvP_Classic.exe runs (its track setup
-FUN_004aac40, preprocess FUN_004ebec0, per-frame FUN_004eb630, spline FUN_004eae70; AvP-docs/review/blendavp-tracks-design.md):
+FUN_004aac40, preprocess FUN_004ebec0, per-frame FUN_004eb630, spline FUN_004eae70; the team's design note blendavp-tracks-design.md):
 
 - A track is a list of SECTIONS. Each has two turns (quaternions), a pivot that moves from pivot_start to pivot_end, the object's offset
   from the pivot, and how long it takes, in 16.16 fixed-point seconds (65536 is one second).
