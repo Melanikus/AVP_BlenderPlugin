@@ -296,6 +296,29 @@ class TrackExport(unittest.TestCase):
         self.assertTrue(any(obj.name in w and "can't be written as a game track" in w and "more than the" in w for w in words), words)
         self.assertLess(took, 30.0, "named before any sampling")
 
+    def test_9_a_scene_rate_over_120_writes_no_track_and_costs_nothing(self):
+        # Vasquez's MEDIUM 1 on 1959c98, its Export half: _fitted bounded the keys' span in SECONDS, but _samples sets every FRAME between
+        # them, and Blender takes a frame rate up to 32,767 with a base down to 0.00001 (3.28e9 a second): keys 300,000 frames apart then
+        # read as a twentieth of a second, under both bounds, and were sampled frame by frame. A scene over 120 a second (the import's top
+        # rate) writes no track, in words, at once
+        scene = bpy.context.scene
+        obj = self.plain_object()
+        start, base = obj.location.copy(), scene.render.fps_base
+        scene.render.fps_base = 0.00001
+        obj.keyframe_insert("location", frame=scene.frame_start)
+        obj.location = start + type(start)((2000 * self.record["scale"], 0, 0))
+        obj.keyframe_insert("location", frame=scene.frame_start + 300000)
+        try:
+            started = time.perf_counter()
+            saved, _, words = export_with_words(scene, self.text)
+            took = time.perf_counter() - started
+        finally:
+            scene.render.fps_base = base
+            obj.animation_data_clear()
+            obj.location = start
+        self.assertTrue(any(obj.name in w and "can't be written as a game track" in w and "frames a second" in w for w in words), words)
+        self.assertLess(took, 30.0, f"refused before any sampling ({took:.1f} s)")
+
     def test_8_a_keyed_module_moved_says_its_move_is_not_kept(self):
         # Vasquez's SHOULD 1 on 8a373eb: Export judged every keyed object unmoved, but a module's keys are never written, so a keyed module
         # moved lost its move with no word; now its move is judged as any module's (its keys are still refused by name, test_4)
