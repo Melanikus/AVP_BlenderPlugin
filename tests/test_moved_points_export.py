@@ -84,7 +84,6 @@ class MovedPointsExport(unittest.TestCase):
 
     def test_1_two_points_moved_export_whole(self):
         self.move([0, 1])
-        whole = needs_rebuild(self.obj, self.saved_of(self.obj))   # read before Export, which makes what it wrote the new baseline
         edited = sorted(tuple(round(c / self.unit) for c in (self.obj.matrix_world @ v.co)) for v in self.obj.data.vertices)
         output = PROOF / "moved-two.rif"
         try:
@@ -92,7 +91,6 @@ class MovedPointsExport(unittest.TestCase):
         except RuntimeError as refused:
             self.fail(f"Export refused two moved points: {refused}")
         self.assertEqual(result, {'FINISHED'})
-        self.assertTrue(whole, "two points moved: the whole-shape writer takes it")
         saved = load_rif_auto(output.read_bytes())
         tree = read_tree(saved)
         top_before = [rebuild_tree(self.raw, node) for node in self.tree.children]
@@ -119,6 +117,59 @@ class MovedPointsExport(unittest.TestCase):
         self.assertFalse(needs_rebuild(self.obj, self.saved_of(self.obj)), "one point moved: the vertex path's own write")
         result = bpy.ops.export_scene.avp_blender_plugin(filepath=str(PROOF / "moved-one.rif"), source_text=self.text.name)
         self.assertEqual(result, {'FINISHED'})
+
+    # VASQUEZ'S MUST 1 on 1959c98 (0c7de98 asked needs_rebuild FIRST for every object, so 2+ moved points went to the whole writer ahead of the
+    # door branch and every skip, and its refusal stopped the WHOLE export): each route that came before keeps its own way
+
+    def nodes_and_objects(self):
+        nodes = {node.offset: node for node in walk_tree(self.tree)}
+        objects = [o for o in bpy.context.scene.objects if o.type == 'MESH' and o.get("avp_blender_plugin_source_text") == self.text.name
+                   and o.get("avp_blender_plugin_pose_target") is None and o.get("avp_blender_plugin_object_chunk_offset") in nodes]
+        return nodes, objects
+
+    def morph_door(self):
+        from avp_blender_plugin import door_morph
+        nodes, objects = self.nodes_and_objects()
+        return next(o for o in objects if nodes.get(o.get("avp_blender_plugin_shape_chunk_offset")) is not None
+                    and door_morph.morph_container(nodes[o["avp_blender_plugin_shape_chunk_offset"]]) is not None
+                    and door_morph.is_module(self.raw, nodes[o["avp_blender_plugin_object_chunk_offset"]]) and len(o.data.vertices) >= 3)
+
+    def exported_words(self):
+        from avp_blender_plugin.light_export import plan_lights
+        from avp_blender_plugin.vertex_export import _export
+        plan = plan_lights(bpy.context.scene, self.text)
+        data = _export(bpy.context.scene, self.text, plan)[0]   # raises if the whole export is refused
+        return load_rif_auto(data), plan.skipped + plan.warnings
+
+    def move_two(self, obj):
+        obj.data.vertices[0].co.z += 100 * self.unit
+        obj.data.vertices[1].co.z += 100 * self.unit
+        obj.data.update()
+
+    def test_3_a_morph_door_with_two_points_moved_still_exports_its_first_pose(self):
+        door = self.morph_door()
+        self.move_two(door)
+        saved, words = self.exported_words()   # on 0c7de98 the whole writer refused it, and the whole export with it
+        shape_offset = door["avp_blender_plugin_shape_chunk_offset"]
+        before = [n for n in self.tree.children if n.offset == shape_offset][0]
+        after = read_tree(saved).children[[n.offset for n in self.tree.children].index(shape_offset)]
+        self.assertNotEqual(rebuild_tree(saved, after), rebuild_tree(self.raw, before), f"{door.name}'s first pose is written ({words})")
+
+    def test_4_a_door_previewing_a_pose_is_skipped_by_name(self):
+        door = self.morph_door()
+        door["avp_blender_plugin_morph_preview"] = 1   # as the door panel's preview leaves it: its mesh shows a stored pose
+        self.move_two(door)
+        _, words = self.exported_words()
+        self.assertTrue(any(door.name in w and "previewed or played" in w for w in words), words)
+
+    def test_5_a_placed_object_with_two_points_moved_is_skipped_by_name(self):
+        nodes, objects = self.nodes_and_objects()
+        placed = next(o for o in objects if classify(nodes[o["avp_blender_plugin_object_chunk_offset"]], self.raw) != "module"
+                      and not any(c.identifier == b"MODULEDT" for c in walk_tree(nodes[o["avp_blender_plugin_object_chunk_offset"]]))
+                      and len(o.data.vertices) >= 3 and not (o.animation_data and o.animation_data.action))
+        self.move_two(placed)
+        _, words = self.exported_words()
+        self.assertTrue(any(placed.name in w and "not supported" in w for w in words), words)
 
 
 if __name__ == "__main__":
