@@ -539,7 +539,7 @@ def _export(scene, text, light_plan=None):
         and not whole_shape.needs_rebuild(obj, placements[str(offset)])
         and (mesh_signature(obj.data) != placements[str(offset)]["signature"]
              or obj.get("avp_blender_plugin_texture_edits")
-             or ((track_export.moving(obj) or [value for row in obj.matrix_world for value in row] == placements[str(offset)]["matrix"])
+             or ((track_export.plays_as_track(obj, nodes[offset]) or [value for row in obj.matrix_world for value in row] == placements[str(offset)]["matrix"])
                  and coordinate_bytes(obj.data) != baseline_coordinates(
                      placements[str(offset)], len(obj.data.vertices), obj.name)))
         for offset, obj in objects.items())
@@ -596,7 +596,7 @@ def _export(scene, text, light_plan=None):
             light_plan.skipped.append(f"{obj.name}: changed modifiers ignored; base mesh exported")
             light_plan.preserved_state.setdefault(obj, set()).add("modifiers")
         origin_move = None
-        if (obj not in light_plan.moved_meshes and not track_export.moving(obj)
+        if (obj not in light_plan.moved_meshes and not track_export.plays_as_track(obj, nodes[offset])
                 and [value for row in obj.matrix_world for value in row] != saved["matrix"]):
             # A moved object is refused. The one move the export keeps is the centre: the origin moved and the mesh moved
             # the opposite way, so nothing changed in the world.

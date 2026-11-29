@@ -49,6 +49,13 @@ def moving(obj):
     return action is not None and any(fc.data_path in TRANSFORM_PATHS and len(fc.keyframe_points) for fc in iter_fcurves(action))
 
 
+def plays_as_track(obj, node):
+    """True when Export takes the object's keys as its track, so its matrix is the track's at this frame and not a move: keyed, and not a
+    module. A module's keys are never written (a module can't move in the game), so its move is judged as any module's, and a module moved
+    is said to be (Vasquez's SHOULD 1 on 8a373eb: it lost its move with no word)."""
+    return moving(obj) and not any(c.identifier == b"MODULEDT" for c in walk_tree(node))
+
+
 def flags_of(obj, kept=0):
     """The flags to write: the object's four ticks, every other bit the source track had (`kept`), and always FLAG_QUAT_SORTED, so the
     game reads the turns exactly as written (without it its reader rewrites them as an old-form track's)."""
@@ -133,11 +140,20 @@ def payload(track):
     return b"".join(parts)
 
 
-def _fitted(scene, obj, head, scale, rest, flags, smooth, hint_times, frame_zero, offset=tm.ZERO):
+def _fitted(scene, obj, head, scale, rest, flags, smooth, hint_times, frame_zero, budget, offset=tm.ZERO):
     fps = scene.render.fps / scene.render.fps_base
     first, last = _key_span(obj)
     if last <= first:
         raise ValueError("its keys don't span any time")
+    # HOW LONG, before any frame is sampled (Vasquez's MEDIUM on 8a373eb, its export half): his motion is sampled frame by frame between
+    # his keys, so keys far apart would be sampled for as long. A track may last as long as one is played (track_math.MOST_TRACK_SECONDS),
+    # and the level's written tracks share its budget (budget, track_math.TrackBudget)
+    seconds = (last - first) / fps
+    if seconds > tm.MOST_TRACK_SECONDS:
+        raise ValueError(f"its keys span {seconds:.0f} s, more than the {tm.MOST_TRACK_SECONDS} s a track may last")
+    if not budget.take(int(seconds * tm.FIXED)):
+        raise ValueError(f"the level's tracks already take all but {budget.left:.0f} s of the {tm.MOST_LEVEL_TRACK_SECONDS} s written for "
+                         "one level")
     samples = _samples(scene, obj, head, scale, rest, fps, first, last)
     hint = [min(range(len(samples)), key=lambda k: abs(samples[k][0] - t)) for t in hint_times] if hint_times else None
     track = tm.fit(samples, smooth=smooth, flags=flags, millimetres=WRITE_MM, hint=hint, offset=offset)
@@ -166,6 +182,7 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
     placements = record.get("placements", {})
     payloads, prepend, edited = {}, {}, []
     current = scene.frame_current, scene.frame_subframe
+    budget = tm.TrackBudget()   # the seconds of track this level's export may sample (_fitted)
     try:
         for obj in sorted(scene.objects, key=lambda o: o.name):
             if obj.type != 'MESH' or obj.get("avp_blender_plugin_source_text") != text.name:
@@ -194,7 +211,16 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                                    f"{kind.replace('_', ' ')})")
                     continue
                 saved = json.loads(record_words)
-                old = game_track(original, nodes[saved["chunk"]])
+                # the record is the file's own data, so it is checked (Vasquez's LOW 2 on 8a373eb: a bogus one stopped the whole export)
+                old_node = nodes.get(saved.get("chunk")) if isinstance(saved, dict) else None
+                if old_node is None or old_node.identifier != b"OBJTRAK2":
+                    skipped.append(f"{obj.name}: its track's record names no track in the level, so its keys are not exported")
+                    continue
+                try:
+                    old = game_track(original, old_node)
+                except ValueError as error:
+                    skipped.append(f"{obj.name}: its track in the level can't be read ({error}), so its keys are not exported")
+                    continue
                 hint, total = [0], 0
                 for section in old.sections:
                     total += section.time
@@ -203,9 +229,10 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                 offsets = {section.offset for section in old.sections}
                 try:
                     track = _fitted(scene, obj, head, scale, rest, flags_of(obj, old.flags), bool(obj.get(TICKS[3][0], False)),
-                                    hint, saved.get("frame_zero", scene.frame_start), offset=offsets.pop() if len(offsets) == 1 else tm.ZERO)
+                                    hint, saved.get("frame_zero", scene.frame_start), budget,
+                                    offset=offsets.pop() if len(offsets) == 1 else tm.ZERO)
                     written = payload(track)
-                except ValueError as error:
+                except (ValueError, struct.error) as error:   # struct.error: a number the chunk can't hold (Vasquez's LOW 1 on 8a373eb)
                     # said by name, and the rest of the level still exports (Bishop's rule, 11-29)
                     skipped.append(f"{obj.name}: its keys can't be written as a game track ({error}); its track is kept as it was")
                     continue
@@ -226,9 +253,10 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                 skipped.append(f"{obj.name}: it has a track the game doesn't play for it; its keys are not exported")
                 continue
             try:
-                track = _fitted(scene, obj, head, scale, rest, flags_of(obj), bool(obj.get(TICKS[3][0], False)), None, scene.frame_start)
+                track = _fitted(scene, obj, head, scale, rest, flags_of(obj), bool(obj.get(TICKS[3][0], False)), None, scene.frame_start,
+                                budget)
                 written = payload(track)
-            except ValueError as error:
+            except (ValueError, struct.error) as error:   # struct.error: a number the chunk can't hold (Vasquez's LOW 1 on 8a373eb)
                 skipped.append(f"{obj.name}: its keys can't be written as a game track ({error}); not exported")
                 continue
             chunk = b"OBJTRAK2" + struct.pack("<i", 12 + len(written)) + written

@@ -27,6 +27,14 @@ import math
 FIXED = 65536                 # one second, and one, in the game's 16.16 numbers
 SHORTEST_SECTION = 65         # chunk_object.cpp (AvPx refuses shorter; Rebellion's game hangs on 0)
 MOST_SECTIONS = 5825          # one 1 MiB pool block of 180-byte sections (mempool.cpp); more crashes Rebellion's game
+# HOW LONG A TRACK MAY BE, here (Vasquez's MEDIUM on 8a373eb, 2026-11-29): a track is sampled at every frame of its length, at import and
+# on every .blend opened, and a level's section time is any int32 (32,767 s). One such section took about 2 minutes and 0.8 GB; 4,096 of
+# them never finish, so a crafted level would hang Blender as it opens. MEASURED 11-29 over the 663 stock tracks: the longest but two is
+# 54 s (Genshd1 radar01/02), the 99th percentile 40 s, the median 3 s; two outliers, Temple_M distant (20,008.5 s) and Furyall outsideA
+# (5,000.7 s), are not played here, in words, and their bytes are written back as they are. The stock level with the most played seconds
+# is Area52, 402 s. So a track may last 600 s, and a level's played tracks 1,200 s in all: opening is then a few seconds at worst
+MOST_TRACK_SECONDS = 600
+MOST_LEVEL_TRACK_SECONDS = 1200
 # Degrees a section may turn: under the game's 180 (it always turns the short way). Rebellion's own tracks turn up to that: of the 1,312
 # sections in the 663 stock tracks, 196 turn over 120, 48 over 175, the largest under 180 is 179.829 (Vaults HDRSWCH) and two are exactly
 # 180 (measured 2026-11-29 with track_import.game_track). At 120, a re-fitted stock track came back split (Genshd1 RAMP-01AB's 173.15).
@@ -468,8 +476,33 @@ def choose_keys(times, places, turns, required=(), units_per_mm=1.0, millimetres
     return keys, turns
 
 
+def check_length(track):
+    """ValueError, in words, for a track longer than a track may be here (MOST_TRACK_SECONDS). Its sections' times are summed, nothing
+    sampled, so a hostile length costs nothing to refuse."""
+    total = track.total_time()
+    if total > MOST_TRACK_SECONDS * FIXED:
+        raise ValueError(f"it lasts {total / FIXED:.0f} s, more than the {MOST_TRACK_SECONDS} s a track is played here")
+
+
+class TrackBudget:
+    """The seconds of track one level may still play (MOST_LEVEL_TRACK_SECONDS in all): take() says whether a track of that length fits,
+    and takes it when it does."""
+
+    def __init__(self, seconds=MOST_LEVEL_TRACK_SECONDS):
+        self.left = seconds
+
+    def take(self, total_time):
+        seconds = total_time / FIXED
+        if seconds > self.left:
+            return False
+        self.left -= seconds
+        return True
+
+
 def track_samples(track, fps):
-    """(time, place, turn) at every frame of a track played once, for drawing it in Blender and for checking."""
+    """(time, place, turn) at every frame of a track played once, for drawing it in Blender and for checking. Refused first (check_length)
+    for a track longer than one may be here, so no caller can sample an unbounded length."""
+    check_length(track)
     total = track.total_time()
     frames = int(math.floor(total * fps / FIXED))
     times = [int(round(k * FIXED / fps)) for k in range(frames + 1)]

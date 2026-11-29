@@ -89,7 +89,9 @@ def game_track(raw, track_node):
                                    quat_end=tm.qnormal(tm.quat_from_file(upgrade(s.quat_end))),
                                    pivot_start=tuple(s.pivot_start), pivot_end=tuple(s.pivot_end), offset=tuple(s.object_offset),
                                    time=s.time_for_section))
-    return tm.Track(sections=sections, flags=flags | tm.FLAG_QUAT_SORTED, timer_start=level.timer_start)
+    track = tm.Track(sections=sections, flags=flags | tm.FLAG_QUAT_SORTED, timer_start=level.timer_start)
+    tm.check_length(track)   # before anything samples it: a level's section time is any int32 (Vasquez's MEDIUM on 8a373eb)
+    return track
 
 
 def placement(raw, head_node):
@@ -171,14 +173,19 @@ def _saved_rest(placements, node):
     return Matrix([saved["matrix"][row * 4:row * 4 + 4] for row in range(4)])
 
 
-def _play(obj, raw, owner, rest, scale, fps, frame_zero, words):
-    """Keys one object's track and writes its record. Returns the frame its track ends at, or None when its track can't be played."""
+def _play(obj, raw, owner, rest, scale, fps, frame_zero, words, budget):
+    """Keys one object's track and writes its record. Returns the frame its track ends at, or None when its track can't be played. `budget`
+    (track_math.TrackBudget) is the level's: a track that doesn't fit what's left is not played, in words."""
     node, track_node, head_node = owner
     try:
         track = game_track(raw, track_node)
         head = placement(raw, head_node)
     except ValueError as error:
         words.append(f"{obj.name}: its track is not played here: {error}")
+        return None
+    if not budget.take(track.total_time()):
+        words.append(f"{obj.name}: its track is not played here: the level's tracks already take all but {budget.left:.0f} s of the "
+                     f"{tm.MOST_LEVEL_TRACK_SECONDS} s played on one level")
         return None
     count = key_track(obj, track, head, scale, rest, fps, frame_zero)
     obj[PROP] = json.dumps({"chunk": track_node.offset, "object": node.offset, "flags": track.flags,
@@ -206,6 +213,7 @@ def import_tracks(scene, text, collection, fps):
     nodes = {node.offset: node for node in walk_tree(tree)}
     frame_zero = scene.frame_start
     keyed, words, longest = 0, [], 0
+    budget = tm.TrackBudget()
     for obj in sorted(collection.all_objects, key=lambda o: o.name):
         if obj.type != 'MESH' or obj.get("avp_blender_plugin_pose_target") is not None:
             continue
@@ -215,7 +223,7 @@ def import_tracks(scene, text, collection, fps):
         rest = _saved_rest(placements, owner[0])
         if rest is None:
             continue
-        end = _play(obj, raw, owner, rest, scale, fps, frame_zero, words)
+        end = _play(obj, raw, owner, rest, scale, fps, frame_zero, words, budget)
         if end is not None:
             keyed += 1
             longest = max(longest, end)
@@ -252,6 +260,7 @@ def play_on_open(scene, fps):
         raw, tree, record = source_from_text(text)
         scale, placements = record.get("scale"), record.get("placements", {})
         nodes = {node.offset: node for node in walk_tree(tree)}
+        budget = tm.TrackBudget()   # each level its own
         for obj in sorted(objects, key=lambda o: o.name):
             owner = track_owner(raw, nodes, obj)
             if owner is None:
@@ -272,7 +281,7 @@ def play_on_open(scene, fps):
                     or any(abs(a - b) > 1e-5 for row_now, row_then in zip(obj.matrix_basis, rest) for a, b in zip(row_now, row_then))):
                 moved.append(obj.name)
                 continue
-            end = _play(obj, raw, owner, rest, scale, fps, scene.frame_start, words)
+            end = _play(obj, raw, owner, rest, scale, fps, scene.frame_start, words, budget)
             if end is not None:
                 keyed += 1
                 longest = max(longest, end)
@@ -283,3 +292,18 @@ def play_on_open(scene, fps):
                  f"{len(own)} with keys of their own, left alone ({', '.join(own) or 'none'}); {len(moved)} moved since the level was "
                  f"imported or exported, left alone ({', '.join(moved) or 'none'})")
     return keyed, already, own, moved, words
+
+
+def opening_report(result):
+    """The lines shown to him when a file opens (Vasquez's SHOULD 2 on 8a373eb: a changed frame rate was said only in the log): what was
+    keyed and left alone, and every word play_on_open said (a frame rate set, a track not played). Empty when there is nothing new to say:
+    a file whose tracks were all keyed before opens quietly."""
+    keyed, already, own, moved, words = result
+    if not (keyed or own or moved or words):
+        return []
+    lines = [f"Level tracks played on opening: {keyed} keyed, {already} already keyed"]
+    if own:
+        lines.append(f"Left alone, with keys of their own: {', '.join(own)}")
+    if moved:
+        lines.append(f"Left alone, moved since the level was imported or exported: {', '.join(moved)}")
+    return lines + list(words)
