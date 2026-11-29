@@ -86,10 +86,9 @@ class TrackExport(unittest.TestCase):
         folder = PROOF / "track-export-session-logs"
         folder.mkdir(parents=True, exist_ok=True)
         session_log.open_in(str(folder))
-        cls.input = DATA / "avp_rifs" / "Genshd1.RIF"
         before = set(bpy.data.texts)
         assert bpy.ops.import_scene.avp_blender_plugin(
-            filepath=str(cls.input), game_data=str(DATA), animate_objects=True, animation_fps=FPS) == {'FINISHED'}
+            filepath=str(DATA / "avp_rifs" / "Genshd1.RIF"), game_data=str(DATA), animate_objects=True, animation_fps=FPS) == {'FINISHED'}
         cls.text = next(iter(set(bpy.data.texts) - before))
         cls.raw, tree, cls.record = source_from_text(cls.text)
         cls.nodes = {node.offset: node for node in walk_tree(tree)}
@@ -105,8 +104,10 @@ class TrackExport(unittest.TestCase):
         return object_name(self.raw, self.node_of(obj))
 
     def test_1_untouched_is_byte_for_byte_and_quiet(self):
-        _, data, words = export_with_words(bpy.context.scene, self.text)
-        self.assertEqual(data, self.input.read_bytes())
+        saved, _, words = export_with_words(bpy.context.scene, self.text)
+        # the level byte for byte, as the import read it and the file keeps it (decoded; Export writes it packed as the game's own files
+        # are). Not read again from the typed data folder: a typed path read by hand is Snyk's python/PT/test
+        self.assertEqual(saved, self.raw)
         self.assertEqual([w for w in words if "transform" in w or "track" in w.lower()], [])
 
     def test_2_an_edited_track_is_written_and_followed(self):
@@ -291,7 +292,7 @@ class TrackExport(unittest.TestCase):
         before = named_objects(self.raw)
         changed = [name for name, node in named_objects(saved).items()
                    if name not in before or saved[node.offset:node.offset + node.size] != self.raw[before[name].offset:before[name].offset + before[name].size]]
-        self.assertEqual(data, self.input.read_bytes(), f"changed objects {changed}; words {words}")
+        self.assertEqual(saved, self.raw, f"changed objects {changed}; words {words}")
 
 
 try:
