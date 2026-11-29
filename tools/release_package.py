@@ -64,9 +64,12 @@ def build_archive(repo, target, ref="HEAD"):
     check_private_paths(blobs.items())
     required = {"blender_manifest.toml", "LICENSE", "README.md", "INSTALL.md",
                 "docs/MVP.md", "docs/rif_geometry.jpg"}
+    # The add-on is its top-level .py files, parsers/, and scratch/ (making a level from zero: __init__.py imports it, so a zip
+    # without it can't even be turned on), with scratch/'s two sound lists (.txt), which its sounds.py reads
     names = sorted(name for name in source_names
                    if name in required or
-                   (name.endswith(".py") and ("/" not in name or name.startswith("parsers/"))))
+                   (name.endswith(".py") and ("/" not in name or name.startswith("parsers/"))) or
+                   (name.startswith("scratch/") and name.endswith((".py", ".txt"))))
     if not required <= set(names) or "__init__.py" not in names:
         raise ValueError("Release commit lacks required extension members")
     with zipfile.ZipFile(target, "w", zipfile.ZIP_STORED) as package:
