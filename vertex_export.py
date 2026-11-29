@@ -693,6 +693,24 @@ def _export(scene, text, light_plan=None):
                 continue
             recentred.append(_recentre_shape(original, result, shape, header, placement, origin_move, scale, obj.name))
             continue
+        # MORE THAN ONE POINT MOVED, nothing added or taken away (the owner's Stranded_base3a, 11-28 23:46: Export refused "exactly one moved
+        # vertex"): the vertex path below writes one moved point, so the module is written whole from its mesh, as a reshaped one is. Only HERE,
+        # past the door branch and every skip above: asked first (0c7de98), it took morph doors, previewing doors and placed objects to the whole
+        # writer, whose refusal stopped the whole export (Vasquez's MUST 1 on 1959c98). The writer's own refusals are said by name, and the rest
+        # of the level still exports
+        if sum(1 for was, now in zip(struct.iter_unpack("<3f", initial), struct.iter_unpack("<3f", current)) if was != now) > 1:
+            try:
+                _, written, words = whole_shape.plan(scene, obj)
+            except ValueError as error:
+                light_plan.skipped.append(f"{obj.name}: its moved points can't be written ({error}); it is kept as it was")
+                if obj in edited_objects:
+                    edited_objects.remove(obj)
+                continue
+            rebuilt.update(written)
+            light_plan.warnings.append(words)
+            if obj not in edited_objects:
+                edited_objects.append(obj)   # its layout changed: the refresh refuses it and says to import the saved file again
+            continue
         inverse_rotation = quat_to_mat(*placement.quat).inverted()
         for index, (before, after) in enumerate(zip(struct.iter_unpack("<3f", initial),
                                                   struct.iter_unpack("<3f", current))):
