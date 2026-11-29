@@ -238,6 +238,43 @@ class TrackExport(unittest.TestCase):
         track = read_track(saved, [c for c in named_objects(saved)[self.name_of(obj)].children if c.identifier == b"OBJTRAK2"][0])
         self.assertEqual(len(track.sections), 1)
 
+    def test_5_scale_keys_are_said_not_dropped(self):
+        # a game track only moves and turns an object: scale keys can't be in it. Its move is still exported, and the report says the
+        # scale isn't, by name (Bishop's rule, 11-29: what can't be exported is said, never dropped silently)
+        scene = bpy.context.scene
+        obj = self.plain_object()
+        start, size = self.key_a_move(obj, linear=True), obj.scale.copy()
+        obj.keyframe_insert("scale", frame=scene.frame_start)
+        obj.scale = size * 2
+        obj.keyframe_insert("scale", frame=scene.frame_start + 60)
+        try:
+            saved, _, words = export_with_words(scene, self.text)
+        finally:
+            obj.animation_data_clear()
+            obj.location, obj.scale = start, size
+        self.assertTrue(any(obj.name in w and "scale" in w and "not exported" in w for w in words), words)
+        written = named_objects(saved)[self.name_of(obj)]
+        self.assertTrue([c for c in written.children if c.identifier == b"OBJTRAK2"], "its move is still its track")
+
+    def test_6_keys_that_cant_be_a_track_are_said_and_the_rest_exports(self):
+        # two keys a hair apart: shorter than the game's shortest section (track_math.SHORTEST_SECTION). The fit refuses it; the export
+        # says so by name and still writes the level, that object as it was
+        scene = bpy.context.scene
+        obj = self.plain_object()
+        start = obj.location.copy()
+        obj.keyframe_insert("location", frame=scene.frame_start)
+        obj.location = start + type(start)((2000 * self.record["scale"], 0, 0))
+        obj.keyframe_insert("location", frame=scene.frame_start + 0.01)
+        try:
+            saved, _, words = export_with_words(scene, self.text)
+        finally:
+            obj.animation_data_clear()
+            obj.location = start
+        self.assertTrue(any(obj.name in w and "can't be written as a game track" in w for w in words), words)
+        name = self.name_of(obj)
+        node, old = named_objects(saved)[name], named_objects(self.raw)[name]
+        self.assertEqual(saved[node.offset:node.offset + node.size], self.raw[old.offset:old.offset + old.size], "that object as it was")
+
     def test_4_a_keyed_module_is_refused_by_name(self):
         scene = bpy.context.scene
         module = [obj for obj in self.meshes if any(c.identifier == b"MODULEDT" for c in walk_tree(self.node_of(obj)))][0]
