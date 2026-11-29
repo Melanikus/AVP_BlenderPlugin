@@ -41,8 +41,20 @@ from .rif.builder import build_rif_level
 # The owner's Steam copy, the usual place of the game's data (the importer's default too, operator.py STEAM_AVP)
 STEAM_AVP = r"C:\Program Files (x86)\Steam\steamapps\common\Aliens versus Predator Classic"
 
-# What each object we place is, kept on the object (an ID property), so the panel and the checks know it without guessing
-KIND = "avp_scratch_kind"
+# What each object we place is, kept on the object (an ID property), so the panel and the checks know it without guessing. The key starts
+# with the add-on's id, avp_blender_plugin_, as every key we write does, so it never meets a key of the original BlendRIF's on the same
+# object (the gate's identity case refuses any other; Bishop's ruling on Dietrich's MUST 2, 2026-11-29: rename, never loosen the gate)
+KIND = "avp_blender_plugin_scratch_kind"
+# The key's old name: the .blends saved with a test build of 1.0.0-alpha.6 carry it. It is only READ, never written, so the rooms, doors
+# and markers in those .blends are still known; what is placed now gets the new key alone
+OLD_KIND = "avp_scratch_kind"
+
+
+def kind_of(obj):
+    """What an object we placed is (ROOM, DOOR_LEAF, ...): the new key, or on a .blend saved before the rename the old one. None for no
+    object, for an object we didn't place, and for a value that isn't a word (a .blend is outside input: anyone can type a property in)."""
+    kind = obj.get(KIND, obj.get(OLD_KIND)) if obj is not None else None
+    return kind if isinstance(kind, str) else None
 ROOM, PLAYER_START, MP_START, GENERATOR = "ROOM", "PLAYER_START", "MP_START", "GLOBAL_GENERATOR"
 CORRIDOR, DOOR, DOOR_LEAF = "CORRIDOR", "DOOR", "DOOR_LEAF"   # milestone 2 (M2-2, M2-3)
 ALIEN_GENERATOR = "ALIEN_GENERATOR"                            # milestone 2 (M2-6 (a))
@@ -135,7 +147,7 @@ def door_settings_ready():
 
 def _shell_kind(obj):
     """ROOM, CORRIDOR or DOOR for a shell we placed (one with texture slots), else None."""
-    kind = obj.get(KIND) if obj is not None else None
+    kind = kind_of(obj)
     return kind if kind in SLOTS_OF else None
 
 
@@ -375,7 +387,7 @@ def _new_marker(context, name, kind, display):
 
 
 def _count(context, kind):
-    return sum(1 for obj in context.scene.objects if obj.get(KIND) == kind)
+    return sum(1 for obj in context.scene.objects if kind_of(obj) == kind)
 
 
 class AVP_SCRATCH_OT_player_start(bpy.types.Operator):
@@ -602,7 +614,7 @@ class AVP_SCRATCH_PT_new_level(bpy.types.Panel):
         for op in PLACE:
             col.operator(op.bl_idname)
         obj = context.active_object
-        if obj is not None and obj.get(KIND) == DOOR_LEAF and obj.parent is not None:
+        if kind_of(obj) == DOOR_LEAF and obj.parent is not None:
             obj = obj.parent   # a door's leaf: its door's settings and texture (they share it)
         kind = _shell_kind(obj)
         if kind:

@@ -20,7 +20,9 @@ Run headlessly with -- <game data folder> (only read; nothing is written but thi
 import importlib.util
 from pathlib import Path
 import sys
+from types import SimpleNamespace
 import unittest
+from unittest.mock import Mock
 
 import bpy
 from mathutils import Vector
@@ -170,6 +172,58 @@ class ModulesProof(unittest.TestCase):
         self.assertGreaterEqual(raw.count(b"GENEXSET"), 2, "each with its extended settings, its weights all zero")
         self.assertIn(b"GLOGENDC", raw)
         self.assertEqual(ids[0], b"REBINFF2")
+
+    def test_6_a_blend_saved_with_the_old_key(self):
+        """The release fix of 1.0.0-alpha.6 (Bishop's ruling on Dietrich's MUST 2, 2026-11-29): the key that says what a placed object is
+        was "avp_scratch_kind", which the gate's identity case refuses (every key we write starts with avp_blender_plugin_); it is now
+        ui.KIND. A .blend saved with a test build has the old key only: saved and opened again here, its pieces are still known (the
+        texture slots, the door's leaf, the one-a-level markers), the old key is never rewritten, and what is placed now gets the new key."""
+        clear()
+        room = place(bpy.ops.avp_blender_plugin.scratch_place_room, (0, 0, 0))
+        door = place(bpy.ops.avp_blender_plugin.scratch_place_door, (20, 0, 0), thickness=2.0, width=2.0, height=3.0, along='X')
+        leaf = next(child for child in door.children if child.type == 'MESH')
+        start = place(bpy.ops.avp_blender_plugin.scratch_player_start, (0, 0, 0.5))
+        placed = (room, door, leaf, start)
+        for obj in placed:
+            self.assertIn(ui.KIND, obj.keys())
+            self.assertNotIn(ui.OLD_KIND, obj.keys(), "nothing writes the old key")
+        # what a test build wrote: the same kinds under the old key alone, saved to a .blend and opened again
+        names = [obj.name for obj in placed]
+        for obj in placed:
+            obj[ui.OLD_KIND] = obj[ui.KIND]
+            del obj[ui.KIND]
+        saved = PROOF / "old-key.blend"
+        self.assertEqual(bpy.ops.wm.save_as_mainfile(filepath=str(saved)), {'FINISHED'})
+        self.assertEqual(bpy.ops.wm.open_mainfile(filepath=str(saved)), {'FINISHED'})
+        room, door, leaf, start = (bpy.data.objects[name] for name in names)
+        self.assertEqual([ui.kind_of(obj) for obj in (room, door, leaf, start)], [ui.ROOM, ui.DOOR, ui.DOOR_LEAF, ui.PLAYER_START])
+        # the room's texture slots: Set is offered on it
+        bpy.context.view_layer.objects.active = room
+        self.assertTrue(bpy.ops.avp_blender_plugin.scratch_set_texture.poll())
+        # one single-player start a level: the old start is counted, so a second is refused
+        self.refused(bpy.ops.avp_blender_plugin.scratch_player_start, "has it already")
+        # the panel, with the leaf chosen, shows its door's textures and settings
+        layout = Mock()
+        layout.box.return_value = layout
+        layout.row.return_value = layout
+        layout.column.return_value = layout
+        ui.AVP_SCRATCH_PT_new_level.draw(SimpleNamespace(layout=layout),
+                                         SimpleNamespace(scene=bpy.context.scene, active_object=leaf))
+        labels = [call.kwargs.get("text") for call in layout.label.call_args_list]
+        self.assertIn(f"{door.name}'s textures", labels)
+        self.assertIn(f"{door.name}, the door", labels)
+        # read, never rewritten: the saved objects keep the old key alone
+        for obj in (room, door, leaf, start):
+            self.assertNotIn(ui.KIND, obj.keys())
+        # a value that isn't a word (anyone can type a property into a .blend) is no kind at all: nothing is offered for it, nothing raises
+        for typed in (7, {"kind": ui.ROOM}, [1, 2]):
+            room[ui.OLD_KIND] = typed
+            self.assertIsNone(ui.kind_of(room))
+            self.assertFalse(bpy.ops.avp_blender_plugin.scratch_set_texture.poll())
+        # and what is placed now gets the new key alone
+        corridor = place(bpy.ops.avp_blender_plugin.scratch_place_corridor, (40, 0, 0), length=6.0, width=2.0, height=3.0, along='X')
+        self.assertEqual(corridor.get(ui.KIND), ui.CORRIDOR)
+        self.assertNotIn(ui.OLD_KIND, corridor.keys())
 
 
 if __name__ == "__main__":
