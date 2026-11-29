@@ -12,15 +12,16 @@ Genshd1, a lever keyed by hand, another moved). Opened with this add-on (its loa
   6. opened again after a save, nothing is keyed twice: the same actions, the same keys (its record and fingerprint say it's done).
 A fresh import is checked by tests/test_track_import.py, unchanged.
 
-Run headlessly, the game data and the old .blend only read (the .blend is copied into this proof's own folder and the copy opened):
-  blender -b --factory-startup --python-exit-code 1 --python tests/test_track_open.py -- <game data> <a .blend an older add-on saved>
+Run headlessly on a COPY of the old .blend, opened by Blender itself with scripts off (-Y), so this add-on, registered after it is open, has
+not touched it yet: the file as it was saved. It takes no path (as tests/test_his_kens_pick.py), saves its own copy into its own new folder,
+printed as PROOF FOLDER <path> (tests/_proof_folder.py), and opens that one as a user would:
+  blender -b <a COPY of a .blend an older add-on saved> -Y --python-exit-code 1 --python tests/test_track_open.py
 """
 
 import importlib.util
 import json
 import math
 from pathlib import Path
-import shutil
 import struct
 import sys
 import unittest
@@ -30,13 +31,13 @@ import bpy
 from mathutils import Vector
 
 sys.dont_write_bytecode = True
-args = sys.argv[sys.argv.index("--") + 1:]
-if len(args) != 2 or not args[1].lower().endswith(".blend"):
-    raise SystemExit("usage: ... --python tests/test_track_open.py -- <game data> <a .blend an older add-on saved>")
+if "--" in sys.argv:
+    raise SystemExit("this proof takes no path: Blender opens the old .blend (a COPY), and it writes only into its own folder")
+if not bpy.data.filepath:
+    raise SystemExit("open a COPY of a .blend an older add-on saved: blender -b <copy.blend> -Y --python tests/test_track_open.py")
 sys.path.insert(0, str(Path(__file__).resolve().parent))   # tests/: the proof folder helper and the fixture's names
 from _proof_folder import proof_folder
 from _make_old_track_fixture import HIS_KEYED, HIS_MOVED
-DATA, OLD_BLEND = Path(args[0]), Path(args[1])   # both only read
 PROOF = proof_folder("track-open")
 WORK = Path(globals().get("addon_folder", Path(__file__).resolve().parents[1]))
 spec = importlib.util.spec_from_file_location("avp_blender_plugin", WORK / "__init__.py", submodule_search_locations=[str(WORK)])
@@ -88,17 +89,12 @@ def motion(obj):
 class TrackOpen(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        # the file as he saved it (Blender opened it before this add-on was registered): his two levers, and nothing keyed by us
+        cls.his_keys = motion(bpy.data.objects[HIS_KEYED])
+        cls.his_place = tuple(bpy.data.objects[HIS_MOVED].matrix_basis.translation)
+        cls.keyed_before = {o.name for o in level_objects() if o.get(ti.PROP)}
         cls.copy = PROOF / "opened.blend"
-        shutil.copyfile(OLD_BLEND, cls.copy)
-        # read once WITHOUT this add-on's load handler, to note the file as he saved it: his two levers, and nothing keyed by us
-        bpy.app.handlers.load_post.remove(addon._clear_sources_after_load)
-        try:
-            bpy.ops.wm.open_mainfile(filepath=str(cls.copy), load_ui=False)
-            cls.his_keys = motion(bpy.data.objects[HIS_KEYED])
-            cls.his_place = tuple(bpy.data.objects[HIS_MOVED].matrix_basis.translation)
-            cls.keyed_before = {o.name for o in level_objects() if o.get(ti.PROP)}
-        finally:
-            bpy.app.handlers.load_post.append(addon._clear_sources_after_load)
+        bpy.ops.wm.save_as_mainfile(filepath=str(cls.copy), copy=True)   # its own copy, as it was; the opened file is left as it is
         cls.said = opened(cls.copy)
         cls.played = played_names()
         cls.keyed = {o.name for o in level_objects() if o.get(ti.PROP)}
