@@ -461,8 +461,37 @@ def _pose_object_problem(obj, saved):
         return "was moved, rotated or scaled; a pose is exported from its vertices, not its transform"
     if [[m.name, m.type] for m in obj.modifiers] != saved["modifiers"]:
         return "has changed modifiers"
+    if "topology_signature" in saved:
+        # its faces and edges, without the materials: the game shows every pose with the door's own faces and textures (chunk_load.cpp
+        # copies the first pose's items and textures to every pose), so a pose's materials never stop it (pose_texture_words says so
+        # when they differ). The owner's BaseHub_MORPH, 11-29, was refused here for his pasted copies of the door's two materials
+        if mesh_signature(obj.data, include_uv=False, include_material=False) != saved["topology_signature"]:
+            return "has changed faces or edges; a pose keeps the door's faces (only its points may move)"
+        return None
     if "uv_signature" not in saved or mesh_signature(obj.data, include_uv=False) != saved["uv_signature"]:
+        # an older snapshot, with no topology of its own: its check takes the materials in too
         return "has changed faces, edges or materials; a pose keeps the door's topology (only its vertices may move)"
+    return None
+
+
+def pose_texture_words(obj, saved):
+    """Words when a pose shows other textures than its door's (a slot holding another material than the door's had, Blender's copies of a
+    material counted as it, or a face moved to another slot), or None. Only said, never a refusal: its points are exported all the same."""
+    from .material_copies import counted_name, counted_saved_name
+    names, indices = saved.get("material_names"), saved.get("material_indices")
+    if not isinstance(names, list) or not isinstance(indices, list):
+        return None   # an older snapshot: its own check, with the materials, has decided
+    mine = [counted_name(material) for material in obj.data.materials]
+    doors = [counted_saved_name(name) for name in names]
+    shows = "its points are exported, and in the game it shows the door's own textures, as every pose does"
+    for slot in range(max(len(mine), len(doors))):
+        holds = mine[slot] if slot < len(mine) else ""
+        door_holds = doors[slot] if slot < len(doors) else ""
+        if holds != door_holds:
+            return (f"its textures aren't the door's (its slot {slot + 1} holds {holds or 'nothing'}, the door's "
+                    f"{door_holds or 'nothing'}): {shows}")
+    if [polygon.material_index for polygon in obj.data.polygons] != indices:
+        return f"a face of it holds another material slot than the door's: {shows}"
     return None
 
 
@@ -479,8 +508,9 @@ def export_first_pose(original, result, tree, nodes, objects, obj, saved, object
     return True
 
 
-def export_stored_pose(original, result, nodes, objects, record, pose, scale, skipped):
-    """Vertex moves of a stored second pose (SUBSHAPE). Returns True when something was written."""
+def export_stored_pose(original, result, nodes, objects, record, pose, scale, skipped, warnings=None):
+    """Vertex moves of a stored second pose (SUBSHAPE). Returns True when something was written; a pose with other textures than the
+    door's is said so in `warnings`."""
     target, owner_offset = pose.get(PROP_TARGET), pose.get(PROP_OWNER)
     node = nodes.get(target)
     saved = (record.get("poses") or {}).get(str(target))
@@ -497,6 +527,7 @@ def export_stored_pose(original, result, nodes, objects, record, pose, scale, sk
     changes = moved_points(pose, saved, points_of(original, node), scale, inverse, pose.name)
     if not changes:
         return False
+    _say_textures(pose, saved, warnings)
     write_points(original, result, node, "sub", changes, pose.name, False)
     if shape is not None:
         # the door's own radius and extents cover its poses too
@@ -506,8 +537,15 @@ def export_stored_pose(original, result, nodes, objects, record, pose, scale, sk
     return True
 
 
-def export_new_pose(original, tree, nodes, objects, record, door, copy, scale, skipped):
-    """A copy of a door named <door>_MORPH with moved vertices: (REBSHAPE offset, SHPMORPH bytes) to put into the door's shape, or None."""
+def _say_textures(pose, saved, warnings):
+    words = pose_texture_words(pose, saved)
+    if words is not None and warnings is not None:
+        warnings.append(f"{pose.name}: {words}")
+
+
+def export_new_pose(original, tree, nodes, objects, record, door, copy, scale, skipped, warnings=None):
+    """A copy of a door named <door>_MORPH with moved vertices: (REBSHAPE offset, SHPMORPH bytes) to put into the door's shape, or None.
+    A copy with other textures than the door's is said so in `warnings`."""
     offset = door.get("avp_blender_plugin_object_chunk_offset")
     saved = (record.get("placements") or {}).get(str(offset))
     shape = nodes.get(door.get("avp_blender_plugin_shape_chunk_offset"))
@@ -534,6 +572,7 @@ def export_new_pose(original, tree, nodes, objects, record, door, copy, scale, s
     if not changes:
         skipped.append(f"{copy.name}: no vertex differs from {door.name}, so there is nothing to open or close")
         return None
+    _say_textures(copy, saved, warnings)
     points = [tuple(point) for point in base_points]
     for index, new in changes.items():
         points[index] = new

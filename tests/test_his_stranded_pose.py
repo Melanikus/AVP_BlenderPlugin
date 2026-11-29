@@ -201,6 +201,7 @@ class HisStrandedPose(unittest.TestCase):
         self.assert_told(made, f"{DOOR} is a door, but this copy isn't at its place: it is a copy of Stranded_grd5", about=(self.door,))
 
     def test_5_a_copy_named_for_a_placed_object_says_it_is_no_door(self):
+        self.stand_aside()   # his own BaseHub_MORPH exports as BaseHub's pose since the textures' copies count (2a): only this copy is asked about
         made = self.copy_of("Stranded_grd5", "Stranded_minigun0_MORPH")
         self.assert_told(made, "Stranded_minigun0 is not a door", about=(bpy.data.objects["Stranded_minigun0"],))
 

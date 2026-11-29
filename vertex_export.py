@@ -732,13 +732,15 @@ def _export(scene, text, light_plan=None):
             _update_derived_geometry(original, result, shape, index, obj.name)
             edited_geometry = shape_headers[0], placement
     for pose in pose_objects:
-        if door_morph.export_stored_pose(original, result, nodes, objects, record, pose, scale, light_plan.skipped):
+        if door_morph.export_stored_pose(original, result, nodes, objects, record, pose, scale, light_plan.skipped, light_plan.warnings):
             morph_writes += 1
             edited_objects.append(pose)
     for door, copy in new_poses:
-        made = door_morph.export_new_pose(original, tree, nodes, objects, record, door, copy, scale, light_plan.skipped)
+        made = door_morph.export_new_pose(original, tree, nodes, objects, record, door, copy, scale, light_plan.skipped,
+                                          light_plan.warnings)
         if made:
             prepend[made[0]] = made[1]
+            light_plan.new_poses.append(f"{door.name}'s closed pose written from {copy.name}")
     if prepend and (changes or uv_writes or texture_writes or additions or recentred or morph_writes):
         raise ValueError("Export a new second pose on its own: undo or export the vertex, UV, texture and geometry edits first")
     if len(prepend) > 1:
@@ -992,7 +994,9 @@ class EXPORT_OT_avp_blender_plugin(bpy.types.Operator):
                 f"Saved {os.path.basename(target)}{backup_report}; module vertex, UV or texture export"
                 f"{'; light edits saved' if light_plan.changed else ''}"
                 f"{'; custom texture names saved' if custom_textures else ''}"
-                f"{'; no exportable changes' if not edited and not light_plan.changed and not custom_textures else ''}{refresh_warning}")
+                f"{''.join('; ' + pose for pose in light_plan.new_poses)}"
+                f"{'; no exportable changes' if not edited and not light_plan.changed and not custom_textures and not light_plan.new_poses else ''}"
+                f"{refresh_warning}")
         return {'FINISHED'}
 
 

@@ -512,13 +512,22 @@ the pose of `Stranded_base`. A copy named `..._MORPH` that is no door's pose
 said so, with the door it names or the one it is a copy of, both in **AvP
 Door Poses** (on the copy, and on that door) and in Export's report.
 
+A pose is only its points: the game shows every pose with the door's own faces
+and textures. A copy made with Ctrl+C / Ctrl+V gets its own copies of the
+door's materials and pictures (`<material>.001`, `.002` ...); they show the
+same game textures, and the pose exports with them. A pose given really other
+textures still exports its points, and Export says it shows the door's
+textures. When it writes a new pose, Export's last line says so:
+**`<door>`'s closed pose written from `<door>_MORPH`**.
+
 Messages you may see on export:
 
 | Message | What to do |
 |---|---|
 | **`<door>`: a door pose is being previewed or played; click Base shape first** | Click **Base shape** in **AvP Door** (or let **Play door** finish), then export. |
 | **`<pose>`: was moved, rotated or scaled; a pose is exported from its vertices, not its transform** | Undo the object move; move the pose's vertices in Edit Mode instead. |
-| **`<pose>`: has changed faces, edges or materials; a pose keeps the door's topology** | Undo the change. Only vertices may move; edit textures on the door. |
+| **`<pose>`: has changed faces or edges; a pose keeps the door's faces** (a level imported by a much older version of the add-on: **has changed faces, edges or materials**) | Undo the change. Only vertices may move. |
+| **`<pose>`: its textures aren't the door's ...: its points are exported** (a warning) | Nothing to undo: the game shows every pose with the door's own textures. To see that in Blender too, give the pose the door's materials. |
 | **`<copy>`: `<door>` already has a second pose; edit that one** | Delete the copy and edit the hidden `<door>_MORPH`. |
 | **`<copy>`: `<door>` is a placed object; the game uses a second pose only for modules** | Only modules open and close in the game. Delete the copy. |
 | **`<copy>`: no vertex differs from `<door>`** | Move the copy's vertices to the closed position first. |
