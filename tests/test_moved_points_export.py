@@ -2,8 +2,10 @@
 """Focused Blender proof: A MODULE WITH SEVERAL POINTS MOVED, AND NONE ADDED OR TAKEN AWAY, EXPORTS (Frost, 2026-11-29; the owner's
 Stranded_base3a, saved 11-28 23:46 with 2 points moved: Export refused it, "This testable case exports exactly one moved vertex").
 
-Points moved with the counts unchanged used to take the vertex path, which writes exactly one moved point. Now more than one goes to the
-whole-shape writer (whole_shape.needs_rebuild), as a reshaped module does. On a private import of Genshd1, on one plain module:
+Points moved with the counts unchanged take the vertex path, which writes exactly one moved point. Now, at the vertex path's own place
+(after the door, placed-object and shared-shape routes have had their say), more than one is handed to the whole-shape writer, as a
+reshaped module is written; whole_shape.needs_rebuild still says no, since nothing was added or taken away (Vasquez's MUST 1 on 1959c98:
+asking it first sent doors and placed objects there too). On a private import of Genshd1, on one plain module:
   1. two of its points moved 10 cm: Export writes the level; only that module's object and shape differ from the source; the written
      module keeps the retail rules (tests/retail_shape_rules.py); read back, every point is where it was moved, within a game unit;
   2. one point moved: still the vertex path's own smaller write (needs_rebuild says no), and Export writes it, as before.
