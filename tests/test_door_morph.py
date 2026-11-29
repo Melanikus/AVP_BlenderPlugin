@@ -181,6 +181,10 @@ class TestNames(unittest.TestCase):
         self.assertFalse(door_morph.pose_name_matches("Genshd1_medoor01", "Genshd1_medoor01.001"))
         self.assertFalse(door_morph.pose_name_matches("Genshd1_medoor0", "Genshd1_medoor01_MORPH"))
         self.assertFalse(door_morph.pose_name_matches("a.b", "aXb_MORPH"))
+        # the letters' case doesn't count (the owner typed "Stranded_Base_MORPH" for "Stranded_base", 11-29)
+        self.assertTrue(door_morph.pose_name_matches("Stranded_base", "Stranded_Base_MORPH"))
+        self.assertTrue(door_morph.pose_name_matches("Stranded_base", "stranded_base_morph.002"))
+        self.assertFalse(door_morph.pose_name_matches("Stranded_base", "Stranded_bse_MORPH"))
 
 
 if __name__ == "__main__":

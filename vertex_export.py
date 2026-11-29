@@ -503,7 +503,8 @@ def _export(scene, text, light_plan=None):
         if offset is None and obj.get("avp_blender_plugin_type") == "morph":
             continue   # the importer's study copy of a morph target ("Import Morph"), not part of the level
         if isinstance(offset, int) and offset in objects:
-            # a copy of a door that is named <door>_MORPH is a second pose to add; any other copy is still refused
+            # TWO OBJECTS ON ONE PLACEMENT: one is a copy (Shift+D and Ctrl+C / Ctrl+V keep the module's placement). A copy of a door
+            # named <door>_MORPH (any letter case) is a second pose to add
             other = objects[offset]
             if door_morph.pose_name_matches(other.name, obj.name):
                 new_poses.append((other, obj))
@@ -512,8 +513,22 @@ def _export(scene, text, light_plan=None):
                 objects[offset] = obj
                 new_poses.append((obj, other))
                 continue
-        if not isinstance(offset, int) or str(offset) not in placements or offset in objects:
-            raise ValueError(f"{obj.name}: missing or duplicated preserved placement")
+            # a copy named as a pose that pairs with no door: skipped by name, saying the closest door and why (the owner, 11-29: "let's
+            # make it smart to tell you that"); the other one is the module, and the rest of the level is still written
+            for copy, module in ((obj, other), (other, obj)):
+                words = door_morph.unpaired_pose_words(copy)
+                if words is not None:
+                    light_plan.skipped.append(f"{copy.name}: {words}")
+                    objects[offset] = module
+                    break
+            else:
+                # any other copy: which of the two is the module can't be told, so nothing is saved, in words he can act on
+                raise ValueError(f"{obj.name} and {other.name} are one module of the level (one is a copy of the other): Export can't "
+                                 f"add a module to a level, so nothing was saved. Delete the copy (a door's closed pose is a copy of the "
+                                 f"door, named <door>{door_morph.POSE_SUFFIX})")
+            continue
+        if not isinstance(offset, int) or str(offset) not in placements:
+            raise ValueError(f"{obj.name}: missing preserved placement")
         objects[offset] = obj
     if {str(offset) for offset in objects} != set(placements):
         raise ValueError("Imported geometry was added or removed; vertex-only export cannot save that")

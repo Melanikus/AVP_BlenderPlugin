@@ -6,6 +6,7 @@ from array import array
 import math
 import os
 import struct
+import textwrap
 import time
 
 import bpy
@@ -1566,12 +1567,21 @@ class AVP_BLENDER_PLUGIN_PT_door_poses(bpy.types.Panel):
         obj = context.object
         if obj is None or obj.type != 'MESH' or not obj.get("avp_blender_plugin_source_text"):
             return False
-        return door_morph.find_pose(door_morph.find_door(obj)) is not None
+        return door_morph.find_pose(door_morph.find_door(obj)) is not None or bool(door_morph.pose_name_problems(obj))
 
     def draw(self, context):
         door = door_morph.find_door(context.object)
         pose = door_morph.find_pose(door)
         layout = self.layout
+        # a copy named as a pose that pairs with no door, on this object or naming it: said here, where its preview is missing (the
+        # owner, 11-29: "let's make it smart to tell you that"), in the words Export's report uses
+        for copy, words in door_morph.pose_name_problems(context.object):
+            box = layout.box()
+            lines = textwrap.wrap(f"{copy.name} is no door's pose: {words}", 64, break_long_words=False, break_on_hyphens=False)
+            for number, line in enumerate(lines):
+                box.label(text=line, icon='ERROR' if number == 0 else 'BLANK1')
+        if pose is None:
+            return
         # The game's doors (proximity, lift and switch doors, object_setup.cpp:1845-1901) take the shape itself as the OPEN door and the
         # stored pose as the CLOSED door
         layout.label(text=f"Open: {door.name}")
