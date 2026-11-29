@@ -16,6 +16,7 @@ import math
 from pathlib import Path
 import struct
 import sys
+import time
 import unittest
 
 import bpy
@@ -275,6 +276,45 @@ class TrackExport(unittest.TestCase):
         name = self.name_of(obj)
         node, old = named_objects(saved)[name], named_objects(self.raw)[name]
         self.assertEqual(saved[node.offset:node.offset + node.size], self.raw[old.offset:old.offset + old.size], "that object as it was")
+
+    def test_7_keys_too_far_apart_are_said_and_the_rest_exports(self):
+        # Vasquez's MEDIUM on 8a373eb, its export half: Export samples his motion frame by frame between his keys, so keys an hour apart
+        # would be sampled for an hour. Keys spanning more than a track may last (track_math.MOST_TRACK_SECONDS) are named, not sampled
+        scene = bpy.context.scene
+        obj = self.plain_object()
+        start = obj.location.copy()
+        obj.keyframe_insert("location", frame=scene.frame_start)
+        obj.location = start + type(start)((2000 * self.record["scale"], 0, 0))
+        obj.keyframe_insert("location", frame=scene.frame_start + (tm.MOST_TRACK_SECONDS + 1) * FPS)
+        try:
+            started = time.perf_counter()
+            saved, _, words = export_with_words(scene, self.text)
+            took = time.perf_counter() - started
+        finally:
+            obj.animation_data_clear()
+            obj.location = start
+        self.assertTrue(any(obj.name in w and "can't be written as a game track" in w and "more than the" in w for w in words), words)
+        self.assertLess(took, 30.0, "named before any sampling")
+
+    def test_8_a_keyed_module_moved_says_its_move_is_not_kept(self):
+        # Vasquez's SHOULD 1 on 8a373eb: Export judged every keyed object unmoved, but a module's keys are never written, so a keyed module
+        # moved lost its move with no word; now its move is judged as any module's (its keys are still refused by name, test_4)
+        scene = bpy.context.scene
+        module = next(obj for obj in self.meshes if any(c.identifier == b"MODULEDT" for c in walk_tree(self.node_of(obj)))
+                      and not obj.get(PROP))
+        start = module.location.copy()
+        module.keyframe_insert("location", frame=scene.frame_start)
+        module.location.x += 1
+        module.keyframe_insert("location", frame=scene.frame_start + 30)
+        scene.frame_set(scene.frame_start + 30)   # where he left it: moved by its own keys
+        try:
+            saved, data, words = export_with_words(scene, self.text)
+        finally:
+            module.animation_data_clear()
+            module.location = start
+            scene.frame_set(scene.frame_start)
+        self.assertTrue(any(module.name in w and "module can't move" in w for w in words), words)
+        self.assertTrue(any(module.name in w and "transform ignored" in w for w in words), words)
 
     def test_4_a_keyed_module_is_refused_by_name(self):
         scene = bpy.context.scene
