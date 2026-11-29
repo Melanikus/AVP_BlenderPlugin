@@ -17,12 +17,23 @@ the door's (material_copies.py counts Blender's copy of a material, with the sam
   4. as a user does: File > Export > the RIF operator writes the level, reports no skipped edit, and the saved file has the pose;
   5. and its last line says so: "BaseHub's closed pose written from BaseHub_MORPH", never "no exportable changes".
 RED on fa1fc94: 1, 2, 4 and 5 (the copy skipped: "has changed faces, edges or materials"), 3 (those words, not "faces or edges").
+HAND 2b, the same copies counted in every other export path (mesh_signature and the snapshot, the whole-shape writer, the texture picker,
+new geometry), with his copy out of the scene (a new second pose exports only on its own):
+  6. a plain module (Stranded_grd5) given pasted copies of its materials (as Ctrl+C / Ctrl+V makes them: the material and its picture),
+     with one point moved: Export writes exactly what it writes with the module's own materials, and skips nothing;
+  7. the same with one copy's picture painted on (one pixel changed; the positive control): that copy is a texture of his own, no level
+     texture, and Export stops as it did for every pasted copy before: "... stands for no single level texture";
+  8. "Use the original textures" (the command): every slot of the level that holds such a copy gets the original back (his
+     BaseHub_MORPH's two), and the copies are left with no user, for Blender's own purge.
+RED on 2b9d126 (2a): 6 (the WHOLE export stopped: the module went to the whole-shape writer, "material ..._cracked_earth.001 stands for no
+single level texture"), 8 (no such command). 7 passes there too.
 
 Run headlessly on a COPY of his file, scripts off (-Y), with the add-on loaded from this tree; it takes no path, and writes only into its
 own new folder, printed as PROOF FOLDER <path> (tests/_proof_folder.py):
   blender -b <a COPY of his AVPStranded-0600-70b0c146.blend> -Y --python-exit-code 1 --python tests/test_his_stranded_textures.py
 """
 
+from contextlib import contextmanager
 import importlib.util
 from pathlib import Path
 import sys
@@ -53,7 +64,7 @@ from avp_blender_plugin.materials import TEX_PATH_PROP
 from avp_blender_plugin.raw_rif import read_tree, source_from_text
 from avp_blender_plugin.rif_loader import load_rif_auto
 
-DOOR, COPY = "BaseHub", "BaseHub_MORPH"
+DOOR, COPY, MODULE = "BaseHub", "BaseHub_MORPH", "Stranded_grd5"
 
 
 def shapes(tree):
@@ -178,6 +189,86 @@ class HisStrandedTextures(unittest.TestCase):
         last = self.run_export_operator("Stranded-said.rif")[-1]
         self.assertNotIn("no exportable changes", last)
         self.assertIn(f"{DOOR}'s closed pose written from {COPY}", last)
+
+    # ---- HAND 2b: the module paths
+
+    @contextmanager
+    def module_alone(self):
+        """MODULE with a mesh of its own to change, his copy out of the scene (a new second pose exports only on its own); everything
+        given back after, and what was made removed (the module's own mesh first: Blender deletes an object whose mesh is removed)."""
+        module = bpy.data.objects[MODULE]
+        own, aside, made = module.data, list(self.copy.users_collection), []
+        for collection in aside:
+            collection.objects.unlink(self.copy)
+        try:
+            yield module, own, made
+        finally:
+            module.data = own
+            for collection in aside:
+                collection.objects.link(self.copy)
+            for thing in made:
+                {bpy.types.Mesh: bpy.data.meshes, bpy.types.Material: bpy.data.materials}.get(type(thing), bpy.data.images).remove(thing)
+
+    def moved_with(self, module, own, made, materials):
+        """Its point 0 moved 10 cm up and `materials` in its slots: (bytes Export writes, what it skipped about MODULE)."""
+        module.data = own.copy()
+        made.insert(0, module.data)
+        module.data.vertices[0].co.z += 0.1
+        for slot, material in enumerate(materials):
+            module.data.materials[slot] = material
+        data, skipped, _ = self.export()
+        module.data = own
+        return data, [s for s in skipped if MODULE in s]
+
+    @staticmethod
+    def pasted(material, made, painted=False):
+        """Blender's copy of a level material as Ctrl+C / Ctrl+V makes one: the material copied, and its picture copied with it."""
+        copy = material.copy()
+        node = next(node for node in copy.node_tree.nodes if node.type == 'TEX_IMAGE' and node.image is not None)
+        node.image = node.image.copy()
+        made += [copy, node.image]
+        if painted:
+            pixels = list(node.image.pixels[:4])
+            pixels[0] = 1.0 - pixels[0]
+            node.image.pixels[:4] = pixels
+        return copy
+
+    def test_6_a_module_with_pasted_materials_exports_as_with_its_own(self):
+        with self.module_alone() as (module, own, made):
+            mine = list(own.materials)
+            expected, skipped = self.moved_with(module, own, made, mine)
+            self.assertEqual(skipped, [])
+            self.assertNotEqual(expected, self.raw, "the moved point is written")
+            pasted = [self.pasted(material, made) for material in mine]
+            print(f"HIS STRANDED TEXTURES: {MODULE} given {[m.name for m in pasted]}", flush=True)
+            data, skipped = self.moved_with(module, own, made, pasted)
+            self.assertEqual(skipped, [])
+            self.assertEqual(data, expected, "the same bytes as with its own materials")
+
+    def test_7_a_painted_copy_is_a_texture_of_his_own(self):
+        with self.module_alone() as (module, own, made):
+            mine = list(own.materials)
+            painted = [self.pasted(mine[0], made, painted=True)] + mine[1:]
+            with self.assertRaises(ValueError) as stop:
+                self.moved_with(module, own, made, painted)
+            module.data = own
+            print(f"HIS STRANDED TEXTURES: painted copy: {stop.exception}", flush=True)
+            self.assertIn(f"material {painted[0].name} stands for no single level texture", str(stop.exception))
+
+    def test_8_the_command_gives_back_the_originals(self):
+        level = [obj for obj in bpy.data.objects if obj.type == 'MESH' and obj.get("avp_blender_plugin_source_text") == self.text.name]
+        before = {(obj.data, slot): material for obj in level for slot, material in enumerate(obj.data.materials)}
+        his = list(self.copy.data.materials)
+        try:
+            with bpy.context.temp_override(object=self.door, active_object=self.door):
+                self.assertEqual(bpy.ops.avp_blender_plugin.use_original_textures(), {'FINISHED'})
+            self.assertEqual([m.name for m in self.copy.data.materials], [m.name for m in self.door.data.materials])
+            self.assertEqual([m.users for m in his], [0, 0], "his copies are left with no user, for Blender's purge")
+            changed = [key for key, material in before.items() if key[0].materials[key[1]] != material]
+            self.assertEqual(len(changed), len(his), "only his copy's two slots changed")
+        finally:
+            for (mesh, slot), material in before.items():
+                mesh.materials[slot] = material
 
 
 if __name__ == "__main__":
