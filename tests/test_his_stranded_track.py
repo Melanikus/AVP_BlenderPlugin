@@ -49,14 +49,13 @@ from avp_blender_plugin.parsers.shapes import parse_objhead1
 from avp_blender_plugin.raw_rif import read_tree, source_from_text
 from avp_blender_plugin.rif_loader import load_rif_auto
 from avp_blender_plugin.track_export import game_pose
-from avp_blender_plugin.vertex_export import _export, baseline_coordinates
+from avp_blender_plugin.vertex_export import _export
 
 PLAYED = ["Stranded_Door01", "Stranded_Door02", "Stranded_switch1"]   # kens-co-op's played tracks (measured 11-29 on his file)
 DOOR = "Stranded_Door01"
-# His own edit that Export can't write today, tracks or not: Stranded_base3a has more than one vertex moved, which the module's vertex path
-# refuses ("exactly one moved vertex"; measured 11-29 on alpha.5 too). In this proof's COPY it is put back as the level's record keeps it,
-# so the export shows the tracks; his file is never changed
-HIS_UNEXPORTABLE_EDIT = "Stranded_base3a"
+# The file is exported as he saved it, his own edits and all. His 11-28 23:46 save (sha256 fe70cc9b) has Stranded_base3a with 2 points
+# moved and its counts unchanged, which Export refused ("exactly one moved vertex") until more than one moved point went to the whole-shape
+# writer (tests/test_moved_points_export.py); his 01:33 save (d1533aee) reshaped base3a, which went whole already. Run on both
 
 
 def named_objects(raw):
@@ -89,16 +88,10 @@ def exported(scene, text):
     return load_rif_auto(_export(scene, text, plan)[0]), plan.skipped + plan.warnings
 
 
-def put_back_his_unexportable_edit():
-    """In this COPY only: Stranded_base3a's vertices as the level's record keeps them (see HIS_UNEXPORTABLE_EDIT)."""
+def object_mode():
+    """Export reads the meshes in Object Mode (his file may have been saved in Edit Mode)."""
     if bpy.context.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
-    edited = bpy.data.objects[HIS_UNEXPORTABLE_EDIT]
-    _, _, record = source_from_text(bpy.data.texts[edited["avp_blender_plugin_source_text"]])
-    saved = record["placements"][str(edited["avp_blender_plugin_object_chunk_offset"])]
-    for vertex, co in zip(edited.data.vertices, struct.iter_unpack("<3f", baseline_coordinates(saved, len(edited.data.vertices), edited.name))):
-        vertex.co = co
-    edited.data.update()
 
 
 def level_text():
@@ -109,14 +102,14 @@ class HisStrandedTrack(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         # A: the file as he saved it (Blender opened it before this add-on registered: no track keyed), exported
-        put_back_his_unexportable_edit()
+        object_mode()
         cls.keyed_as_saved = sorted(o.name for o in bpy.data.objects if o.get(ti.PROP))
         cls.export_as_saved, _ = exported(bpy.context.scene, level_text())
         # B: its own copy opened as he opens it: this add-on's load handler keys the tracks
         copy = PROOF / "his-stranded.blend"
         bpy.ops.wm.save_as_mainfile(filepath=str(copy), copy=True)
         bpy.ops.wm.open_mainfile(filepath=str(copy))
-        put_back_his_unexportable_edit()
+        object_mode()
         cls.scene = bpy.context.scene
         cls.door = bpy.data.objects[DOOR]
         cls.text = level_text()

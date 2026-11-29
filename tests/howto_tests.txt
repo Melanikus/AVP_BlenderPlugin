@@ -17,6 +17,7 @@ line is ever written to. When two run at once, give each its own copy of the gam
   blender -b --factory-startup --python-exit-code 1 --python tests/test_uv_pick_refused.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_uv_texture_picker.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_whole_shape_export.py -- <game data>
+  blender -b --factory-startup --python-exit-code 1 --python tests/test_moved_points_export.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_whole_shape_round_trip.py -- <game data> --levels Genshd1 Derelict Invasion kens-co-op
   blender -b --factory-startup --python-exit-code 1 --python tests/test_texture_any_face.py -- <game data>
   blender -b --factory-startup --python-exit-code 1 --python tests/test_scratch_new_level.py -- <game data>
