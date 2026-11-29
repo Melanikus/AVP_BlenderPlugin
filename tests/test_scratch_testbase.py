@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scene proof (M2-4 of AvP-docs/director/design-dietrich-blendavp-m2.md): the owner's "testbase", five modules in a row, two rooms
+"""Scene proof (M2-4 of the team notes: director/design-dietrich-blendavp-m2.md): the owner's "testbase", five modules in a row, two rooms
 joined by a corridor and a third behind a door, made from zero through OUR operators only (tests/_scratch_testbase.py), exported as
 testbase.rif (two multiplayer starts) and testbase_sp.rif (one single-player start). Read back with OUR reader, each file has:
   1. five modules, a_room ... e_room, each with a shape of its own (five REBSHAPEs), its point count the placed mesh's, and the door's

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The owner's "testbase" level (milestone 2, AvP-docs/director/design-dietrich-blendavp-m2.md), made from zero through OUR operators
+"""The owner's "testbase" level (milestone 2, the team notes: director/design-dietrich-blendavp-m2.md), made from zero through OUR operators
 only (scratch/ui.py): five modules in a row along x, each meeting the next face to face over y 3..5 m, z 0..3 m:
 
   a_room      x 0..10,  y 0..8, z 0..4   a 2 x 3 m doorway in its +x wall

@@ -13,7 +13,7 @@ the narrowing waits for a bounded one (milestone 2).
 tests/test_sound_items_shipped_only.py: 3 of 3 (3 failed on the red commit);
 tests/test_enum_strings_kept.py still 51 of 51.
 
-Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md, the correction of 2026-11-28 (the sound pack reader, left out of the port)
+Finding: the project's review notes, blendavp-9fce5c4c-e637f19.md, the correction of 2026-11-28 (the sound pack reader, left out of the port)
 Upstream-file: placeables.py sha256 510a2fdb0e200e1c08b7af0ba3ed2acbaef513c7858f80bb363b05fdf30b4882 (after patches 01 and 03)
 Reviewed-by: Drake
 

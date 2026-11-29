@@ -8,7 +8,7 @@ Its parts:
 - the rest of scratch/ is ours: the panel, the Add menu and the operators that place a room, a start and the Global Generator Data,
   Validate, and Export From Scratch.
 
-The design: AvP-docs/director/design-drake-blendavp-scratch-export.md. His add-on and ours never collide: every name Blender registers
+The design: the team notes: director/design-drake-blendavp-scratch-export.md. His add-on and ours never collide: every name Blender registers
 is renamed (tools/port_manifest.json "rename"). Game textures come from our memory_textures.py, which reads them out of the game's
 archives in memory: nothing of an archive is ever written to disk here.
 """

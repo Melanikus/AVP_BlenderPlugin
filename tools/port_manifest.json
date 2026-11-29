@@ -1,5 +1,5 @@
 {
-  "_about": "tools/port_blendavp.py reads this. AdiJager's BlendAvP at the pinned commit -> scratch/. Design: AvP-docs/director/design-drake-blendavp-scratch-export.md. Each pinned sha256 is of the file as git stores it (LF).",
+  "_about": "tools/port_blendavp.py reads this. AdiJager's BlendAvP at the pinned commit -> scratch/. Design: the team notes: director/design-drake-blendavp-scratch-export.md. Each pinned sha256 is of the file as git stores it (LF).",
   "upstream": {
     "name": "AdiJager/BlendAvP",
     "url": "https://github.com/AdiJager/BlendAvP",

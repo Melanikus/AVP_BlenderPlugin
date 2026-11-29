@@ -15,7 +15,7 @@ shipped tables), so the keeper grows only as far as those change in a session.
 The entries are exactly as before. tests/test_enum_strings_kept.py: 51 of 51
 (7 failed on the red commit; a mutation that keeps nothing fails the same 7).
 
-Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md, the correction of 2026-11-28 (four more callbacks of MEDIUM 1's kind)
+Finding: the project's review notes, blendavp-9fce5c4c-e637f19.md, the correction of 2026-11-28 (four more callbacks of MEDIUM 1's kind)
 Upstream-file: placeables.py sha256 e2e8432ae08091a8cded8aea21009d8fab7268c733d6cdabd87aa335c3c18bd1 (after patch 01)
 Reviewed-by: Drake
 

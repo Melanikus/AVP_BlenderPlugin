@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""testbase's list of steps for Hudson (Frost, 2026-11-28, M2-6 (b) of AvP-docs/director/design-frost-m2-6.md), made from the
+"""testbase's list of steps for Hudson (Frost, 2026-11-28, M2-6 (b) of the team notes: director/design-frost-m2-6.md), made from the
 testbase scene (tests/_scratch_testbase.py, Drake's M2-4): where each step goes comes from the modules as they were placed, so a
 change to the layout moves the steps with it.
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scene proof (M2-6 (b) of AvP-docs/director/design-frost-m2-6.md, Frost 2026-11-28): Hudson's list of steps for testbase_sp,
+"""Scene proof (M2-6 (b) of the team notes: director/design-frost-m2-6.md, Frost 2026-11-28): Hudson's list of steps for testbase_sp,
 made from the testbase scene (tests/_scratch_testbase.py, Drake's M2-4) by tests/_scratch_testbase_play.py, beside the levels.
 
 It checks:

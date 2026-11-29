@@ -16,7 +16,7 @@ function or Blender will misbehave or even crash".
 The entries are exactly as before. tests/test_enum_strings_kept.py: 34 of 34
 (17 failed on the red commit).
 
-Finding: AvP-docs review/blendavp-9fce5c4c-e637f19.md MEDIUM 1 and 2
+Finding: the project's review notes, blendavp-9fce5c4c-e637f19.md MEDIUM 1 and 2
 Upstream-file: placeables.py sha256 51cea2832bb50ea36a2df8464a9a090c5d6d0d4c28c7931673aad2f80a383c1e
 Reviewed-by: Drake
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Scene proof: a level from zero in OUR plugin's UI, the Blender side of "hello" (Frost, 2026-11-28, P3 of Drake's design,
-AvP-docs/director/design-drake-blendavp-scratch-export.md).
+the team notes: director/design-drake-blendavp-scratch-export.md).
 
 It checks, in a background Blender with only this add-on (scratch/ui.py):
   - the "AvP: New level" section and Add > AvP are there, and nothing registered keeps an upstream (AdiJager's) name;
