@@ -8,7 +8,8 @@ It checks, in a background Blender with only this add-on, through our operators 
   - Place Corridor: open at both ends;
   - Place Door: the solid slab, its leaf a child made from a copy of the same mesh (the same corners, the same count), raised by the
     door's height, sharing the slab's material; and his door's settings on it once they are registered (the port of his
-    register_placeables() lines, Drake's M2-1): rif_module_door and rif_module_door_open on, as his Add > AvP > Door sets them;
+    register_placeables() lines, Drake's M2-1): rif_module_door on, and SHUT and UNLOCKED, opening on approach (the owner's ruling,
+    11-28 16:4x; his Add > AvP > Door makes it open, and his Locked defaults to on);
   - testbase's row, as Dietrich's design lays it out (a_room, b_corridor, c_room, d_door, e_room along x): each module meets the next
     face to face over a region two axes wide (y 3..5, z 0..3), which is what his writer's AI links need (modules.neighbours).
 
@@ -106,7 +107,10 @@ class ModulesProof(unittest.TestCase):
             self.assertGreater(face.normal.dot(away), 0)
         if ui.door_settings_ready():
             self.assertTrue(door.rif_module_door)
-            self.assertTrue(door.rif_module_door_open)
+            # the owner's ruling (11-28 16:4x): it starts SHUT and UNLOCKED, so it opens when someone walks up to it
+            self.assertFalse(door.rif_module_door_open, "a placed door starts shut")
+            self.assertFalse(door.rif_module_door_locked, "and unlocked (a locked door ignores Opens on approach)")
+            self.assertTrue(door.rif_module_door_proximity, "and opens on approach")
         else:
             self.assertFalse(hasattr(door, "rif_module_door"))
         print(f"DOOR SETTINGS READY: {ui.door_settings_ready()}", flush=True)
