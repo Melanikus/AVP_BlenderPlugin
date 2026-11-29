@@ -173,6 +173,63 @@ class MovedPointsExport(unittest.TestCase):
         _, words = self.exported_words()
         self.assertTrue(any(placed.name in w and "not supported" in w for w in words), words)
 
+    # VASQUEZ'S MUST on ee849fa (30a9507): the branch for 2+ moved points came AFTER the module's own in-place writes (a texture pick's and a
+    # UV move's bytes, written into the result), so a module the whole writer refused was saved half edited while the words said "kept as it
+    # was", and one it took had the rebuilt shape laid over those writes. A module that goes whole is written by the whole writer alone
+
+    def top_chunk(self, data, offset):
+        """The saved level's top chunk that stands where the source's top chunk at <offset> stood, as bytes."""
+        index = [n.offset for n in self.tree.children].index(offset)
+        return rebuild_tree(data, read_tree(data).children[index])
+
+    def test_6_a_uv_move_two_points_and_a_changed_modifier_keep_the_module_as_it_was(self):
+        for corner in self.obj.data.uv_layers[0].data:   # a UV move: every corner shifted alike, so corners that share a UV list move together
+            corner.uv = (corner.uv[0] + 0.25, corner.uv[1])
+        self.move([0, 1])
+        self.obj.modifiers.new("Bevel", 'BEVEL')         # the whole writer refuses a changed modifier ("apply or remove them first")
+        saved, words = self.exported_words()
+        self.assertTrue(any(self.obj.name in w and "kept as it was" in w for w in words), words)
+        for offset, what in ((self.object_offset, "object"), (self.shape_offset, "shape")):
+            self.assertEqual(self.top_chunk(saved, offset), rebuild_tree(self.raw, next(n for n in self.tree.children if n.offset == offset)),
+                             f"{self.obj.name}'s {what} is saved as it was: nothing of the UV move or the points ({words})")
+
+    def test_7_a_texture_pick_and_two_points_are_both_in_the_saved_shape(self):
+        from avp_blender_plugin import texture_picker
+        from avp_blender_plugin.geometry import extract_polygons
+
+        def polygons_of(data, shape):
+            node = next(n for n in shape.children if n.identifier == b"SHPPOLYS")
+            return extract_polygons(data[node.offset + 12:node.offset + node.size])
+
+        shape = next(n for n in self.tree.children if n.offset == self.shape_offset)
+        polygons = polygons_of(self.raw, shape)
+        mapping = self.saved_of(self.obj)["uv_mapping"]
+        # a face whose source polygon is textured, and one of the level's textures that no polygon of this shape names
+        face = next(p for p in self.obj.data.polygons if polygons[mapping[p.loop_start * 5]]["engine_type"] in texture_picker.TEXTURED_TYPES)
+        named = {p["poly_colour"] & 0x7fff for p in polygons}
+        bitmap = next(b for b in sorted(texture_picker.catalogue(self.text)["images"]) if b not in named)
+        for p in self.obj.data.polygons:
+            p.select = p.index == face.index
+        self.obj.select_set(True)
+        bpy.context.view_layer.objects.active = self.obj
+        self.assertEqual(texture_picker.assign_texture(bpy.context, bitmap), 1, "the pick takes the one selected face")
+        self.move([0, 1])
+        edited = sorted(tuple(round(c / self.unit) for c in (self.obj.matrix_world @ v.co)) for v in self.obj.data.vertices)
+        output = PROOF / "pick-and-two.rif"
+        self.assertEqual(bpy.ops.export_scene.avp_blender_plugin(filepath=str(output), source_text=self.text.name), {'FINISHED'})
+        saved = load_rif_auto(output.read_bytes())
+        shape_after = read_tree(saved).children[[n.offset for n in self.tree.children].index(self.shape_offset)]
+        drawn = {p["poly_colour"] & 0x7fff for p in polygons_of(saved, shape_after) if p["engine_type"] in texture_picker.TEXTURED_TYPES}
+        self.assertIn(bitmap, drawn, f"the saved shape draws the picked texture {bitmap}")
+        text = import_level(output)
+        again = next(o for o in bpy.context.scene.objects if o.get("avp_blender_plugin_source_text") == text.name
+                     and o.type == 'MESH' and o.get("avp_blender_plugin_tag") == self.tag)
+        points = sorted(tuple(round(c / self.unit) for c in (again.matrix_world @ v.co)) for v in again.data.vertices)
+        self.assertEqual(len(points), len(edited))
+        worst = max(max(abs(p - q) for p, q in zip(x, y)) for x, y in zip(points, edited))
+        self.assertLessEqual(worst, 1, f"and every point where it was moved, within a game unit (worst {worst})")
+        print(f"PICK AND TWO: {self.obj.name}: texture {bitmap} drawn, points within {worst} unit(s)", flush=True)
+
 
 if __name__ == "__main__":
     result = unittest.main(argv=["test_moved_points_export"], exit=False).result
