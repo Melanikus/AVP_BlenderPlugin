@@ -27,7 +27,12 @@ import math
 FIXED = 65536                 # one second, and one, in the game's 16.16 numbers
 SHORTEST_SECTION = 65         # chunk_object.cpp (AvPx refuses shorter; Rebellion's game hangs on 0)
 MOST_SECTIONS = 5825          # one 1 MiB pool block of 180-byte sections (mempool.cpp); more crashes Rebellion's game
-MOST_TURN_IN_A_SECTION = 120.0  # degrees: under the game's 180 (it always turns the short way), with room; a steady spin is exact at any size
+# Degrees a section may turn: under the game's 180 (it always turns the short way). Rebellion's own tracks turn up to that: of the 1,312
+# sections in the 663 stock tracks, 196 turn over 120, 48 over 175, the largest under 180 is 179.829 (Vaults HDRSWCH) and two are exactly
+# 180 (measured 2026-11-29 with track_import.game_track). At 120, a re-fitted stock track came back split (Genshd1 RAMP-01AB's 173.15).
+# Past the limit's own margin, the direction is held by the in-between samples every fit checks (and Export keeps one at least every 60
+# degrees of turn), so a section can't take the long way round unseen
+MOST_TURN_IN_A_SECTION = 179.9
 FLAG_LOOP = 0x1
 FLAG_PLAYING_AT_START = 0x2
 FLAG_BACK_AND_FORTH = 0x4

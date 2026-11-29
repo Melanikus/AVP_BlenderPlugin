@@ -112,7 +112,7 @@ class Fitter(unittest.TestCase):
     def test_a_spin_is_split_under_180_degrees_and_exact(self):
         samples = sampled(lambda s: ((0, 0, 0), turn_about((0, 1, 0), 120 * s)), 3)   # 360 degrees in 3 s, constant speed
         track = tm.fit(samples)
-        self.assertEqual(len(track.sections), 3)   # 3 x 120 degrees: a steady spin is exact in sections of any size under 180
+        self.assertEqual(len(track.sections), 3)   # each under 180 degrees (track_math.MOST_TURN_IN_A_SECTION): a steady spin is exact at any size
         for section in track.sections:
             self.assertLess(angle_between(section.quat_start, section.quat_end), 180)
         self.assertFollows(track, samples)
