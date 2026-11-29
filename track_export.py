@@ -146,6 +146,19 @@ def _fitted(scene, obj, head, scale, rest, flags, smooth, hint_times, frame_zero
     return track
 
 
+def _scale_words(obj, rest):
+    """The report's words when the object's keys scale it: a game track only moves and turns an object, so its scale isn't in the track
+    (Bishop's rule, 11-29: what can't be exported is said, never dropped silently). Empty when no key scales it."""
+    rest_scale = rest.to_scale()
+    for fc in iter_fcurves(obj.animation_data.action):
+        if fc.data_path not in ("scale", "delta_scale"):
+            continue
+        still = rest_scale[fc.array_index] if fc.data_path == "scale" else 1.0
+        if any(abs(kp.co[1] - still) > 1e-4 * max(1.0, abs(still)) for kp in fc.keyframe_points):
+            return "; its scale keys are not exported (a game track only moves and turns an object)"
+    return ""
+
+
 def plan_tracks(scene, original, tree, record, text, skipped, warnings):
     """({chunk offset: new payload}, {object chunk offset: chunk bytes to put in front of its children}, [objects whose layout changed])."""
     nodes = {node.offset: node for node in walk_tree(tree)}
@@ -188,11 +201,17 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                     hint.append(total)
                 # the level's own offset from the pivot (a door round its hinge), when all its sections agree on one: an arc stays one section
                 offsets = {section.offset for section in old.sections}
-                track = _fitted(scene, obj, head, scale, rest, flags_of(obj, old.flags), bool(obj.get(TICKS[3][0], False)),
-                                hint, saved.get("frame_zero", scene.frame_start), offset=offsets.pop() if len(offsets) == 1 else tm.ZERO)
-                payloads[saved["chunk"]] = payload(track)
+                try:
+                    track = _fitted(scene, obj, head, scale, rest, flags_of(obj, old.flags), bool(obj.get(TICKS[3][0], False)),
+                                    hint, saved.get("frame_zero", scene.frame_start), offset=offsets.pop() if len(offsets) == 1 else tm.ZERO)
+                    written = payload(track)
+                except ValueError as error:
+                    # said by name, and the rest of the level still exports (Bishop's rule, 11-29)
+                    skipped.append(f"{obj.name}: its keys can't be written as a game track ({error}); its track is kept as it was")
+                    continue
+                payloads[saved["chunk"]] = written
                 words = f"{obj.name}: its track written again, {len(track.sections)} section(s) (it had {len(old.sections)})"
-                warnings.append(words + (f"; {track.note}" if track.note else "") + _ease_words(obj, track))
+                warnings.append(words + (f"; {track.note}" if track.note else "") + _ease_words(obj, track) + _scale_words(obj, rest))
                 edited.append(obj)
                 continue
             # a NEW track
@@ -206,8 +225,13 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
             if tracks:
                 skipped.append(f"{obj.name}: it has a track the game doesn't play for it; its keys are not exported")
                 continue
-            track = _fitted(scene, obj, head, scale, rest, flags_of(obj), bool(obj.get(TICKS[3][0], False)), None, scene.frame_start)
-            chunk = b"OBJTRAK2" + struct.pack("<i", 12 + len(payload(track))) + payload(track)
+            try:
+                track = _fitted(scene, obj, head, scale, rest, flags_of(obj), bool(obj.get(TICKS[3][0], False)), None, scene.frame_start)
+                written = payload(track)
+            except ValueError as error:
+                skipped.append(f"{obj.name}: its keys can't be written as a game track ({error}); not exported")
+                continue
+            chunk = b"OBJTRAK2" + struct.pack("<i", 12 + len(written)) + written
             added = chunk
             if kind in PLAIN_KINDS:
                 strategies = [c for c in walk_tree(node) if c.identifier == b"AVPSTRAT"]
@@ -217,10 +241,11 @@ def plan_tracks(scene, original, tree, record, text, skipped, warnings):
                     strategy = b"AVPSTRAT" + struct.pack("<i", 12 + len(NEW_TRACK_STRATEGY)) + NEW_TRACK_STRATEGY
                     added = b"OBJPRJDT" + struct.pack("<i", 12 + len(strategy)) + strategy + chunk
                 warnings.append(f"{obj.name}: now a Track object, {len(track.sections)} section(s); it waits for a trigger unless "
-                                "Playing at start is ticked" + (f"; {track.note}" if track.note else "") + _ease_words(obj, track))
+                                "Playing at start is ticked" + (f"; {track.note}" if track.note else "") + _ease_words(obj, track)
+                                + _scale_words(obj, rest))
             else:
                 warnings.append(f"{obj.name}: its new track, {len(track.sections)} section(s)" + (f"; {track.note}" if track.note else "")
-                                + _ease_words(obj, track))
+                                + _ease_words(obj, track) + _scale_words(obj, rest))
             prepend[node.offset] = added
             edited.append(obj)
     finally:
